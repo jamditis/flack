@@ -18,6 +18,8 @@ data class SourceFacts(
     val hasThreadMarker: Boolean = false,
     /** A thread timestamp that predates the incoming message, used to select Slack's original thread action. */
     val hasThreadEvidence: Boolean = false,
+    /** The shape of the notification's shortcut ID. With the group flag, it shows a one-to-one DM. */
+    val conversationId: ConversationIdShape = ConversationIdShape.MISSING,
 )
 
 data class Conversation(

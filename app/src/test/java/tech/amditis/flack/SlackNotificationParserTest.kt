@@ -18,6 +18,7 @@ import org.robolectric.annotation.Config
 import tech.amditis.flack.core.Capability
 import tech.amditis.flack.core.CapabilityCheck
 import tech.amditis.flack.core.RejectReason
+import tech.amditis.flack.core.ReplyRule
 import tech.amditis.flack.core.SLACK_PACKAGE
 
 @RunWith(RobolectricTestRunner::class)
@@ -92,7 +93,7 @@ class SlackNotificationParserTest {
             replySemanticAction = 0, replyShowsUserInterface = true))
         assertTrue(parsed.facts.replyActions.single().showsUserInterface)
         assertFalse(parsed.facts.replyActions.single().launchesActivity)
-        assertEquals(Capability.Eligible(0, SyntheticSlack.REPLY_KEY), CapabilityCheck.evaluate(parsed.facts))
+        assertEquals(Capability.Eligible(0, SyntheticSlack.REPLY_KEY, ReplyRule.PLAIN_REPLY), CapabilityCheck.evaluate(parsed.facts))
     }
 
     @Test fun anImmutableActionIsMarked() {

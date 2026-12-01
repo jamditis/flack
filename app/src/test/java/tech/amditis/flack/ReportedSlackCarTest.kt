@@ -97,7 +97,8 @@ class ReportedSlackCarTest {
 
     private fun slackReplies() = shadowOf(app).broadcastIntents.filter { it.action == "test.slack.REPLY" }
 
-    @Test fun bothReportedActionListsForwardAndReplyToTheOriginalConversation() {
+    /** The coordinator ruling (#73): Reply in a one-to-one DM, Reply in thread in a channel or group. */
+    @Test fun bothReportedActionListsForwardAndReplyByConversationKind() {
         val before = BridgeState.forwarded
         listOf("D12345678", "C12345678", "G12345678").forEach { shortcut ->
             listOf(true, false).forEach { withMarkRead ->
@@ -109,17 +110,25 @@ class ReportedSlackCarTest {
                 assertEquals("car_messages", copy.channelId)
                 assertEquals(NotificationManager.IMPORTANCE_HIGH, nm.getNotificationChannel(copy.channelId).importance)
                 val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(copy)!!
-                val cue = app.getString(R.string.car_reply_conversation)
+                val dm = shortcut.startsWith("D")
                 // The car shows one preview line, so Slack's text must come before Flack's cue (field report, 0.3.8).
                 val shown = style.messages.single().text.toString()
                 assertTrue(shown.startsWith(text))
-                assertEquals(app.getString(R.string.car_message_with_flack_notice, text, cue), shown)
                 val reply = carReply(copy)
-                assertEquals(app.getString(R.string.reply_conversation_label), reply.title.toString())
+                if (dm) {
+                    val cue = app.getString(R.string.car_reply_conversation)
+                    assertEquals(app.getString(R.string.car_message_with_flack_notice, text, cue), shown)
+                    assertEquals(app.getString(R.string.reply_conversation_label), reply.title.toString())
+                } else {
+                    assertEquals(text, shown)
+                    assertEquals("Paper room · thread", style.conversationTitle.toString())
+                    assertEquals(app.getString(R.string.reply_label), reply.title.toString())
+                }
                 dictate(reply, "Reply for $key")
                 val sent = slackReplies().last()
-                assertEquals(key, sent.getStringExtra("conversation"))
-                assertEquals("Reply for $key", RemoteInput.getResultsFromIntent(sent)!!.getCharSequence(SyntheticSlack.REPLY_KEY).toString())
+                assertEquals(if (dm) key else "$key-thread", sent.getStringExtra("conversation"))
+                val resultKey = if (dm) SyntheticSlack.REPLY_KEY else "thread_text"
+                assertEquals("Reply for $key", RemoteInput.getResultsFromIntent(sent)!!.getCharSequence(resultKey).toString())
                 listener.onNotificationRemoved(source)
             }
         }
@@ -180,10 +189,10 @@ class ReportedSlackCarTest {
         listener.onNotificationPosted(child)
         listener.onNotificationPosted(summaryOf(child))
         val copy = manager.allNotifications.single()
-        assertEquals(app.getString(R.string.reply_conversation_label), carReply(copy).title.toString())
+        assertEquals(app.getString(R.string.reply_label), carReply(copy).title.toString())
         dictate(carReply(copy), "Shared action response")
         val sent = slackReplies().single()
-        assertEquals("channel-child", sent.getStringExtra("conversation"))
+        assertEquals("channel-child-thread", sent.getStringExtra("conversation"))
         assertEquals(ambiguousBefore, BridgeState.ambiguous)
     }
 
@@ -199,9 +208,9 @@ class ReportedSlackCarTest {
         assertNotNull(childBinding)
         assertNotNull(childBinding!!.action)
         val copy = manager.allNotifications.single()
-        assertEquals(app.getString(R.string.reply_conversation_label), carReply(copy).title.toString())
+        assertEquals(app.getString(R.string.reply_label), carReply(copy).title.toString())
         dictate(carReply(copy), "Summary-first response")
-        assertEquals(listOf("channel-child"), slackReplies().map { it.getStringExtra("conversation") })
+        assertEquals(listOf("channel-child-thread"), slackReplies().map { it.getStringExtra("conversation") })
     }
 
     @Test fun aSummaryOfAnotherMessageWithTheSameActionStillDisablesTheReply() {
@@ -228,23 +237,28 @@ class ReportedSlackCarTest {
             .build()
         listener.onNotificationPosted(SyntheticSlack.statusBar(retitled, "channel-summary"))
         val copy = manager.allNotifications.single { copy ->
-            NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(copy)?.conversationTitle == "Paper room"
+            NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(copy)?.conversationTitle == "Paper room · thread"
         }
         assertEquals(app.getString(R.string.reply_unavailable_label), carReply(copy).title.toString())
         dictate(carReply(copy), "Do not send")
         assertTrue(slackReplies().isEmpty())
     }
 
-    @Test fun anUnprovenThreadMarkerIsReadOnlyAndTheReportSaysWhyWithoutItsValue() {
-        val source = reportedMessage("marked", timestampStartMillis = 1_700_000_001_000)
+    @Test fun aThreadMarkerWithoutATimestampInADmUsesSlacksThreadActionAndTheReportSaysWhyWithoutItsValue() {
+        val source = reportedMessage("marked", "D12345678", timestampStartMillis = 1_700_000_001_000)
         source.notification.extras.putString("com.Slack.thread_id", "Synthetic thread name")
         source.notification.extras.putLong("com.Slack.thread_ts", 1_700_000_000L)
         listener.onNotificationPosted(source)
         val copy = manager.allNotifications.single()
-        assertEquals(app.getString(R.string.reply_unavailable_label), carReply(copy).title.toString())
+        assertEquals(app.getString(R.string.reply_label), carReply(copy).title.toString())
+        dictate(carReply(copy), "Marked response")
+        assertEquals(listOf("marked-thread"), slackReplies().map { it.getStringExtra("conversation") })
         val report = BridgeState.filterDiagnostics()
         assertTrue(report.contains("threadKeys=com.Slack.thread_id (text),com.Slack.thread_ts (not text)"))
         assertFalse(report.contains("Synthetic thread name"))
+        assertTrue(BridgeState.routeFieldProbe.report().contains("route=ELIGIBLE(PAIR_MARKER_THREAD)"))
+        // BridgeState counts are process-wide, so other tests may add to this one.
+        assertTrue(Regex("Slack reply actions offered, by the rule that chose them:\n(  .*\n)*  PAIR_MARKER_THREAD: [1-9]").containsMatchIn(TestReport.build(app)))
     }
 
     @Test fun anUnknownAndroidFormatStillForwardsReadableTextWithoutAnAction() {

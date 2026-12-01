@@ -205,7 +205,7 @@ class SlackListenerService : NotificationListenerService() {
         val features = NotificationFeatures(
             parsed.hasMessagingMessages, textActions > 0,
             source.group != null, source.summary, activeChild,
-            NotificationFilter.conversationIdShape(parsed.routeFields.shortcutId),
+            parsed.facts.conversationId,
             parsed.facts.conversation?.isGroup, parsed.facts.conversation?.messages?.isNotEmpty() == true,
             replacesSummary = replacesKey != null, alreadyForwarded = previousKey != null,
         )
@@ -330,6 +330,7 @@ class SlackListenerService : NotificationListenerService() {
                 } else null
                 if (posted) {
                     if (sharedAction) BridgeState.countAmbiguous()
+                    if (capability != null && result.binding.canReply) BridgeState.countReplyRule(capability.rule)
                     if (!allowApiLookup) replyProblem?.let(BridgeState::countReadOnly)
                     val source = describeSource(parsed)
                     rememberMessage(groupMessage(source, parsed), sbn.key)
@@ -415,7 +416,7 @@ class SlackListenerService : NotificationListenerService() {
     /** Shapes only, for the sign-in route's field mapping (docs/SLACK_SIGN_IN.md). */
     private fun recordRouteFields(parsed: ParsedNotification, capability: Capability) {
         val route = when (capability) {
-            is Capability.Eligible -> "ELIGIBLE"
+            is Capability.Eligible -> "ELIGIBLE(${capability.rule.name})"
             is Capability.ReadOnly -> "READ_ONLY(${capability.reason.name})"
             is Capability.Rejected -> return
         }
