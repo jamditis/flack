@@ -29,6 +29,7 @@ import tech.amditis.flack.core.Message
 import tech.amditis.flack.core.NotificationFeatures
 import tech.amditis.flack.core.NotificationFilter
 import tech.amditis.flack.core.RejectReason
+import tech.amditis.flack.core.ReplyPlacement
 import tech.amditis.flack.core.SLACK_PACKAGE
 import tech.amditis.flack.core.DEFAULT_MAX_BINDINGS
 import java.util.concurrent.Executor
@@ -237,7 +238,11 @@ class SlackListenerService : NotificationListenerService() {
         val capability = when {
             decision.row == FilterRow.SUMMARY_WITH_CHILD -> Capability.Rejected(RejectReason.SUMMARY_WITH_CHILD)
             decision.row == FilterRow.EMPTY && source.summary -> Capability.Rejected(RejectReason.EMPTY_SUMMARY)
-            decision.readOnly && checked !is Capability.Rejected -> Capability.ReadOnly(RejectReason.UNKNOWN_FORMAT)
+            // Slack's own thread action posts under its message, so an unknown
+            // conversation format does not turn it off (#73 ruling).
+            decision.readOnly && checked !is Capability.Rejected &&
+                (checked as? Capability.Eligible)?.rule?.placement != ReplyPlacement.THREAD ->
+                Capability.ReadOnly(RejectReason.UNKNOWN_FORMAT)
             else -> checked
         }
         recordRouteFields(parsed, capability)
@@ -316,7 +321,7 @@ class SlackListenerService : NotificationListenerService() {
                     allowApiLookup -> null
                     else -> readOnly?.reason
                 }
-                val posted = publish(result.binding, conversation, result.alert, replyProblem, capability?.conversationReply == true)
+                val posted = publish(result.binding, conversation, result.alert, replyProblem, capability?.rule?.placement ?: ReplyPlacement.UNSTATED)
                 CarNotificationPublisher.cancel(this, result.evicted)
                 val updateAttempt = if (sbn.packageName == SLACK_PACKAGE) {
                     val replyOffered = result.binding.canReply.takeUnless { allowApiLookup }
@@ -390,9 +395,9 @@ class SlackListenerService : NotificationListenerService() {
 
     private fun publish(
         binding: Binding<PendingIntent>, conversation: Conversation, alert: Boolean, replyProblem: RejectReason? = null,
-        conversationReply: Boolean = false,
+        placement: ReplyPlacement = ReplyPlacement.UNSTATED,
     ): Boolean {
-        val posted = CarNotificationPublisher.post(this, binding, CarCopyContent(conversation, replyProblem, conversationReply), alert)
+        val posted = CarNotificationPublisher.post(this, binding, CarCopyContent(conversation, replyProblem, placement), alert)
         if (posted && alert) BridgeState.countForwarded()
         return posted
     }

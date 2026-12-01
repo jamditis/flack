@@ -23,6 +23,8 @@
     <string name="car_reply_main_dm">Replies go to the main direct message.</string>
     <string name="car_reply_conversation">Replies here go to the main Slack conversation.</string>
     <string name="reply_conversation_label">Reply to conversation</string>
+    <string name="car_reply_thread">Replies here go to this message\'s Slack thread.</string>
+    <string name="reply_thread_label">Reply in thread</string>
     <string name="car_reply_status_title">Slack reply status</string>
     <string name="reply_unavailable_label">Reply unavailable</string>
     <string name="car_reply_status_open_message">Flack cannot reply to this status. Check Slack when parked.</string>

@@ -14,7 +14,7 @@ Auto version numbers. `NotificationFilter` applies these rows in order:
 | EMPTY | No readable message text | Drop empty content |
 | SUMMARY_WITH_CHILD | A readable active child represents the summary's message in the same Android group | Keep the child and withdraw the redundant summary copy |
 | ALREADY_FORWARDED | Another source key already represented this exact group/message, without a live summary copy to transfer | Suppress replay and record a baseline |
-| UNKNOWN_READ_ONLY | Readable text with an unfamiliar feature mix | Forward read-only; bypass both reply routes |
+| UNKNOWN_READ_ONLY | Readable text with an unfamiliar feature mix | Forward read-only; bypass both reply routes. Exception: Slack's own thread action, which posts under its message (#73) |
 | CHILD_REPLACES_SUMMARY | Child matches a message already copied from a live summary | Transfer the existing car notification quietly to the child |
 | SUMMARY_MESSAGE | Summary with MessagingStyle messages or a reply input, a group key and a known or absent conversation-ID shape | Forward using the existing reply safety checks |
 | MESSAGE | Remaining recognized readable messages | Forward using the existing reply safety checks |

@@ -1,8 +1,6 @@
 package tech.amditis.flack.core
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -42,14 +40,14 @@ class ReplyPairRoutingTest {
     @Test fun aDirectMessageUsesReply() {
         val chosen = eligible(facts(isGroup = false, id = ConversationIdShape.DM))
         assertEquals(Capability.Eligible(2, "reply_text", ReplyRule.PAIR_DM_REPLY), chosen)
-        assertTrue(chosen.conversationReply)
+        assertEquals(ReplyPlacement.CONVERSATION, chosen.rule.placement)
     }
 
     @Test fun aChannelOrPrivateGroupUsesReplyInThread() {
         listOf(ConversationIdShape.CHANNEL, ConversationIdShape.GROUP).forEach { id ->
             val chosen = eligible(facts(isGroup = true, id = id))
             assertEquals(Capability.Eligible(1, "thread_text", ReplyRule.PAIR_GROUP_THREAD), chosen)
-            assertFalse(chosen.conversationReply)
+            assertEquals(ReplyPlacement.THREAD, chosen.rule.placement)
         }
     }
 

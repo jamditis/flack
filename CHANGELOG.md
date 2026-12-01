@@ -2,16 +2,21 @@
 
 Changes that testers would notice, newest first. Each release on GitHub also lists the merged pull requests.
 
-## 0.3.10
+## 0.3.11
 
 - Car replies work when Slack offers both **Reply in thread** and **Reply**.
   In a direct message, Flack uses **Reply**, so your reply goes to the
   conversation. In a channel or group, Flack uses **Reply in thread**: a reply
   to a thread message stays in that thread, and a reply to any other message
-  starts a thread under it. The car title then ends in "· thread". Before,
+  starts a thread under it. The car says so after the message, and the
+  reply button reads **Reply in thread**. Before,
   a channel reply went to the main channel, and Flack turned the reply off
   when Slack marked a possible thread without its time.
 - The test report names the rule that chose each reply action.
+- 0.3.11 also contains every 0.3.10 change.
+
+## 0.3.10
+
 - A long test report keeps its route field probe and reply action sections.
   Before, once the other sections were full, the report left them out, and
   the 0.3.8 report had no route field probe. The two sections now share the

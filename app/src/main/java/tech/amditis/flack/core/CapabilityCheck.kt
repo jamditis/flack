@@ -23,29 +23,29 @@ enum class RejectReason {
     CREATOR_MISMATCH,
 }
 
+/** Where the chosen Slack action posts, when Flack knows. The car announces a known placement. */
+enum class ReplyPlacement { UNSTATED, CONVERSATION, THREAD }
+
 /** The rule that chose the reply action. Route field probe cases name it. */
-enum class ReplyRule {
+enum class ReplyRule(val placement: ReplyPlacement) {
     /** The one text action Slack marks as a reply. */
-    SEMANTIC_REPLY,
+    SEMANTIC_REPLY(ReplyPlacement.UNSTATED),
     /** Slack's only text action, titled Reply, with no thread action beside it. */
-    PLAIN_REPLY,
+    PLAIN_REPLY(ReplyPlacement.UNSTATED),
     /** A thread timestamp older than the message selects Slack's thread action. */
-    THREAD_EVIDENCE,
+    THREAD_EVIDENCE(ReplyPlacement.THREAD),
     /** Slack's Reply in thread and Reply pair in a one-to-one DM: Reply. */
-    PAIR_DM_REPLY,
+    PAIR_DM_REPLY(ReplyPlacement.CONVERSATION),
     /** The pair in a channel or group conversation: Reply in thread. */
-    PAIR_GROUP_THREAD,
+    PAIR_GROUP_THREAD(ReplyPlacement.THREAD),
     /** The pair where the conversation fields do not show a DM: Reply in thread. */
-    PAIR_UNKNOWN_THREAD,
+    PAIR_UNKNOWN_THREAD(ReplyPlacement.THREAD),
     /** The pair with a thread marker but no thread timestamp: Reply in thread. */
-    PAIR_MARKER_THREAD,
+    PAIR_MARKER_THREAD(ReplyPlacement.THREAD),
 }
 
 sealed interface Capability {
-    data class Eligible(val actionIndex: Int, val resultKey: String, val rule: ReplyRule = ReplyRule.SEMANTIC_REPLY) : Capability {
-        /** True when the car should say the reply goes to the main conversation. */
-        val conversationReply: Boolean get() = rule == ReplyRule.PAIR_DM_REPLY
-    }
+    data class Eligible(val actionIndex: Int, val resultKey: String, val rule: ReplyRule = ReplyRule.SEMANTIC_REPLY) : Capability
     data class ReadOnly(val reason: RejectReason) : Capability
     data class Rejected(val reason: RejectReason) : Capability
 }

@@ -121,7 +121,7 @@ class GroupSummaryContractTest {
             val reply = requireNotNull(NotificationCompat.getAction(copy, 0))
             assertEquals(NotificationCompat.Action.SEMANTIC_ACTION_REPLY, reply.semanticAction)
             // The coordinator ruling (#73): Reply in a DM, Reply in thread in a channel.
-            val label = if (id.startsWith("D")) R.string.reply_conversation_label else R.string.reply_label
+            val label = if (id.startsWith("D")) R.string.reply_conversation_label else R.string.reply_thread_label
             assertEquals(app.getString(label), reply.title.toString())
             assertTrue(NotificationCompat.getInvisibleActions(copy).any {
                 it.semanticAction == NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ
