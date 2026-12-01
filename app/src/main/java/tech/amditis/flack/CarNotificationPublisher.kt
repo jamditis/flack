@@ -19,6 +19,7 @@ import tech.amditis.flack.core.Binding
 import tech.amditis.flack.core.CapabilityCheck
 import tech.amditis.flack.core.Conversation
 import tech.amditis.flack.core.RejectReason
+import tech.amditis.flack.core.ReplyPlacement
 
 /** Fixed labels only; exception messages can contain private source data. */
 enum class CopyPostOutcome { POSTED, NOTIFICATIONS_DISABLED, CHANNEL_BLOCKED, CHANNEL_GROUP_BLOCKED, CHANNEL_MISSING, SECURITY_EXCEPTION }
@@ -33,7 +34,7 @@ data class CopyPostAttempt(
 )
 
 /** Display context retained only for the lifetime of the Android copy. */
-data class CarCopyContent(val conversation: Conversation, val replyProblem: RejectReason?, val conversationReply: Boolean)
+data class CarCopyContent(val conversation: Conversation, val replyProblem: RejectReason?, val placement: ReplyPlacement)
 
 /**
  * Posts the car copy of a Slack conversation as a MessagingStyle notification
@@ -130,7 +131,7 @@ object CarNotificationPublisher {
     ) {
         val manager = NotificationManagerCompat.from(context)
         val quiet = channelId == QUIET_CHANNEL_ID
-        val (conversation, replyProblem, conversationReply) = content
+        val (conversation, replyProblem, placement) = content
         val canDispatch = replyEnabled && binding.canReply
 
         val me = Person.Builder().setName(context.getString(R.string.you)).setKey("self").build()
@@ -139,7 +140,8 @@ object CarNotificationPublisher {
             .setGroupConversation(conversation.isGroup == true)
         val notice = when {
             replyEnabled && binding.apiRoute != null -> R.string.car_reply_main_dm
-            canDispatch && conversationReply -> R.string.car_reply_conversation
+            canDispatch && placement == ReplyPlacement.CONVERSATION -> R.string.car_reply_conversation
+            canDispatch && placement == ReplyPlacement.THREAD -> R.string.car_reply_thread
             replyProblem == RejectReason.THREAD_ROUTE_UNKNOWN -> R.string.car_reply_thread_unknown
             replyProblem == RejectReason.SHARED_REPLY_ACTION -> R.string.car_reply_shared_action
             replyProblem != null -> R.string.car_reply_route_unknown
@@ -174,7 +176,8 @@ object CarNotificationPublisher {
         )
         val replyLabel = when {
             !canDispatch -> R.string.reply_unavailable_label
-            conversationReply -> R.string.reply_conversation_label
+            placement == ReplyPlacement.CONVERSATION -> R.string.reply_conversation_label
+            placement == ReplyPlacement.THREAD -> R.string.reply_thread_label
             else -> R.string.reply_label
         }
         val reply = replyAction(context, replyIntent, replyLabel)

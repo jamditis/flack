@@ -120,7 +120,9 @@ class GroupSummaryContractTest {
             }
             val reply = requireNotNull(NotificationCompat.getAction(copy, 0))
             assertEquals(NotificationCompat.Action.SEMANTIC_ACTION_REPLY, reply.semanticAction)
-            assertEquals(app.getString(R.string.reply_conversation_label), reply.title.toString())
+            // The coordinator ruling (#73): Reply in a DM, Reply in thread in a channel.
+            val label = if (id.startsWith("D")) R.string.reply_conversation_label else R.string.reply_thread_label
+            assertEquals(app.getString(label), reply.title.toString())
             assertTrue(NotificationCompat.getInvisibleActions(copy).any {
                 it.semanticAction == NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ
             })
@@ -140,8 +142,9 @@ class GroupSummaryContractTest {
             val text = "Synthetic response for $id"
             dictate(reply, text)
             val sent = slackReplies().last()
-            assertEquals("summary-$id-1", sent.getStringExtra("conversation"))
-            assertEquals(text, RemoteInput.getResultsFromIntent(sent)!!.getCharSequence("reply_1").toString())
+            val index = if (id.startsWith("D")) 1 else 0
+            assertEquals("summary-$id-$index", sent.getStringExtra("conversation"))
+            assertEquals(text, RemoteInput.getResultsFromIntent(sent)!!.getCharSequence("reply_$index").toString())
         }
         assertEquals(4, slackReplies().size)
     }

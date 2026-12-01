@@ -7,6 +7,7 @@ import tech.amditis.flack.core.ApiReadOnlyReason
 import tech.amditis.flack.core.ConsumeRejection
 import tech.amditis.flack.core.RejectReason
 import tech.amditis.flack.core.ReplyActionDiagnostics
+import tech.amditis.flack.core.ReplyRule
 import tech.amditis.flack.core.RouteFieldProbe
 import tech.amditis.flack.core.SLACK_PACKAGE
 import tech.amditis.flack.core.SessionRegistry
@@ -66,6 +67,7 @@ object BridgeState {
 
     private val rejections = EnumMap<RejectReason, Int>(RejectReason::class.java)
     private val readOnlyReasons = EnumMap<RejectReason, Int>(RejectReason::class.java)
+    private val replyRules = EnumMap<ReplyRule, Int>(ReplyRule::class.java)
     private val replyRejections = EnumMap<ConsumeRejection, Int>(ConsumeRejection::class.java)
     private val apiReadOnlyReasons = EnumMap<ApiReadOnlyReason, Int>(ApiReadOnlyReason::class.java)
     private val filterCounts = EnumMap<FilterRow, Int>(FilterRow::class.java)
@@ -207,6 +209,10 @@ object BridgeState {
         readOnlyReasons[reason] = (readOnlyReasons[reason] ?: 0) + 1
     }
 
+    @Synchronized fun countReplyRule(rule: ReplyRule) {
+        replyRules[rule] = (replyRules[rule] ?: 0) + 1
+    }
+
     @Synchronized fun countReplyRejection(reason: ConsumeRejection) {
         replyRejections[reason] = (replyRejections[reason] ?: 0) + 1
         recordHandoff(HandoffStatus.REJECTED)
@@ -241,6 +247,11 @@ object BridgeState {
             appendLine()
             appendLine("Slack notifications read-only (reply not offered):")
             readOnlyReasons.forEach { (reason, count) -> appendLine("  ${reason.name}: $count") }
+        }
+        if (replyRules.isNotEmpty()) {
+            appendLine()
+            appendLine("Slack reply actions offered, by the rule that chose them:")
+            replyRules.forEach { (rule, count) -> appendLine("  ${rule.name}: $count") }
         }
         if (apiReadOnlyReasons.isNotEmpty()) {
             appendLine()

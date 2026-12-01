@@ -23,8 +23,29 @@ enum class RejectReason {
     CREATOR_MISMATCH,
 }
 
+/** Where the chosen Slack action posts, when Flack knows. The car announces a known placement. */
+enum class ReplyPlacement { UNSTATED, CONVERSATION, THREAD }
+
+/** The rule that chose the reply action. Route field probe cases name it. */
+enum class ReplyRule(val placement: ReplyPlacement) {
+    /** The one text action Slack marks as a reply. */
+    SEMANTIC_REPLY(ReplyPlacement.UNSTATED),
+    /** Slack's only text action, titled Reply, with no thread action beside it. */
+    PLAIN_REPLY(ReplyPlacement.UNSTATED),
+    /** A thread timestamp older than the message selects Slack's thread action. */
+    THREAD_EVIDENCE(ReplyPlacement.THREAD),
+    /** Slack's Reply in thread and Reply pair in a one-to-one DM: Reply. */
+    PAIR_DM_REPLY(ReplyPlacement.CONVERSATION),
+    /** The pair in a channel or group conversation: Reply in thread. */
+    PAIR_GROUP_THREAD(ReplyPlacement.THREAD),
+    /** The pair where the conversation fields do not show a DM: Reply in thread. */
+    PAIR_UNKNOWN_THREAD(ReplyPlacement.THREAD),
+    /** The pair with a thread marker but no thread timestamp: Reply in thread. */
+    PAIR_MARKER_THREAD(ReplyPlacement.THREAD),
+}
+
 sealed interface Capability {
-    data class Eligible(val actionIndex: Int, val resultKey: String, val conversationReply: Boolean = false) : Capability
+    data class Eligible(val actionIndex: Int, val resultKey: String, val rule: ReplyRule = ReplyRule.SEMANTIC_REPLY) : Capability
     data class ReadOnly(val reason: RejectReason) : Capability
     data class Rejected(val reason: RejectReason) : Capability
 }
@@ -46,29 +67,34 @@ object CapabilityCheck {
         val conversation = facts.conversation ?: return reject(RejectReason.NO_CONVERSATION)
         if (conversation.messages.isEmpty()) return reject(RejectReason.NO_MESSAGES)
         if (contextLabel(conversation) == null) return reject(RejectReason.NO_CONTEXT)
-        // A group sender alone does not identify the destination. Unknown formats
-        // (including plain text notifications) are readable but cannot take a reply.
-        if (conversation.isGroup == null) return readOnly(RejectReason.UNKNOWN_CONVERSATION)
-        if (conversation.isGroup && conversation.title.isNullOrBlank()) return readOnly(RejectReason.NO_CONTEXT)
 
-        // Slack's two semantic-0 buttons name their placements. Use the original
-        // conversation action by default and the original thread action with evidence.
         val inputs = facts.replyActions.withIndex().filter { it.value.freeFormResultKeys.isNotEmpty() }
         val semanticReplies = inputs.filter { it.value.semanticAction == SEMANTIC_ACTION_REPLY }
         val slack = facts.packageName == SLACK_PACKAGE
         val plainReplies = inputs.filter { isSlackPlainReply(it.value) }
         val slackThreadReplies = inputs.filter { isSlackUnspecifiedThreadReply(it.value) }
-        val observedPair = inputs.size == 2 && plainReplies.size == 1 && slackThreadReplies.size == 1
+        // Slack's pair: two text actions with no reply semantic. Only their English
+        // titles tell them apart, so other titles leave the reply off.
+        val observedPair = slack && inputs.size == 2 && plainReplies.size == 1 && slackThreadReplies.size == 1
+        // A group sender alone does not identify the destination. Unknown formats
+        // (including plain text notifications) are readable but cannot take a reply,
+        // except through Slack's own thread action, which stays under its message.
+        if (conversation.isGroup == null && !observedPair) return readOnly(RejectReason.UNKNOWN_CONVERSATION)
+        if (conversation.isGroup == true && conversation.title.isNullOrBlank()) return readOnly(RejectReason.NO_CONTEXT)
+
         val loneInputWithoutThreadAction = inputs.size == 1 && facts.replyActions.none(::isThreadReply)
-        val candidates = when {
+        val (candidates, rule) = when {
             slack && facts.hasThreadEvidence -> inputs.filter {
                 isThreadReply(it.value) && it.value.semanticAction in setOf(SEMANTIC_ACTION_NONE, SEMANTIC_ACTION_REPLY)
+            } to ReplyRule.THREAD_EVIDENCE
+            semanticReplies.isNotEmpty() -> semanticReplies to ReplyRule.SEMANTIC_REPLY
+            observedPair -> pairRoute(facts, conversation).let { rule ->
+                (if (rule == ReplyRule.PAIR_DM_REPLY) plainReplies else slackThreadReplies) to rule
             }
-            semanticReplies.isNotEmpty() -> semanticReplies
-            slack && !facts.hasThreadMarker && (loneInputWithoutThreadAction || observedPair) -> plainReplies
-            else -> emptyList()
+            slack && !facts.hasThreadMarker && loneInputWithoutThreadAction -> plainReplies to ReplyRule.PLAIN_REPLY
+            else -> emptyList<IndexedValue<ReplyActionFacts>>() to null
         }
-        if (candidates.isEmpty()) {
+        if (candidates.isEmpty() || rule == null) {
             val unknownPlacement = slack && (facts.hasThreadMarker || inputs.size > 1 || facts.replyActions.any(::isThreadReply))
             return readOnly(if (unknownPlacement) RejectReason.THREAD_ROUTE_UNKNOWN else RejectReason.NO_REPLY_ACTION)
         }
@@ -79,7 +105,7 @@ object CapabilityCheck {
         // Slack's observed Reply has RemoteInput and the default-true UI hint.
         // That hint alone does not turn a broadcast/service action into an activity.
         val slackBackgroundReply = slack && (isSlackPlainReply(action) ||
-            (facts.hasThreadEvidence && isSlackUnspecifiedThreadReply(action)))
+            ((facts.hasThreadEvidence || observedPair) && isSlackUnspecifiedThreadReply(action)))
         if (action.launchesActivity || (action.showsUserInterface && !slackBackgroundReply)) {
             return readOnly(RejectReason.REPLY_OPENS_APP)
         }
@@ -90,7 +116,21 @@ object CapabilityCheck {
         ) {
             return readOnly(RejectReason.CREATOR_MISMATCH)
         }
-        return Capability.Eligible(index, action.freeFormResultKeys.single(), slack && observedPair && isSlackPlainReply(action))
+        return Capability.Eligible(index, action.freeFormResultKeys.single(), rule)
+    }
+
+    /**
+     * Routes Slack's Reply in thread and Reply pair. A thread reply stays under its
+     * message: in a thread it joins that thread, on a top-level message it starts one.
+     * So Reply is used only where a main-conversation reply is wanted and certain: a
+     * one-to-one DM, shown by both the group flag and a D-shaped conversation ID, with
+     * no thread marker.
+     */
+    private fun pairRoute(facts: SourceFacts, conversation: Conversation): ReplyRule = when {
+        facts.hasThreadMarker -> ReplyRule.PAIR_MARKER_THREAD
+        conversation.isGroup == false && facts.conversationId == ConversationIdShape.DM -> ReplyRule.PAIR_DM_REPLY
+        conversation.isGroup == true -> ReplyRule.PAIR_GROUP_THREAD
+        else -> ReplyRule.PAIR_UNKNOWN_THREAD
     }
 
     /**

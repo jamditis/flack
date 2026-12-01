@@ -112,25 +112,9 @@ class CapabilityCheckTest {
         }
     }
 
-    @Test fun theReportedSlackActionsChooseTheOriginalConversationReplyInAnyOrder() {
-        val read = replyAction(keys = emptyList()).copy(semanticAction = 2)
-        val thread = replyAction(keys = listOf("thread_text")).copy(title = "Reply in thread", semanticAction = 0, showsUserInterface = true)
-        val direct = replyAction().copy(title = "Reply", semanticAction = 0, showsUserInterface = true)
-        val actions = listOf(read, thread, direct)
-        actions.indices.forEach { first ->
-            actions.indices.filter { it != first }.forEach { second ->
-                val order = listOf(actions[first], actions[second], actions[3 - first - second])
-                listOf(false, true).forEach { group ->
-                    assertEquals(Capability.Eligible(order.indexOf(direct), "reply_text", conversationReply = true),
-                        CapabilityCheck.evaluate(dm(isGroup = group, title = "Paper room", actions = order)))
-                }
-            }
-        }
-    }
-
     @Test fun anUnspecifiedSemanticRequiresOnePlainInputAndTheSameSafetyChecks() {
         val direct = replyAction().copy(title = "Reply", semanticAction = 0)
-        assertEquals(Capability.Eligible(0, "reply_text"), CapabilityCheck.evaluate(dm(actions = listOf(direct))))
+        assertEquals(Capability.Eligible(0, "reply_text", ReplyRule.PLAIN_REPLY), CapabilityCheck.evaluate(dm(actions = listOf(direct))))
         // Without an explicit reply semantic, only the observed Slack label qualifies.
         assertEquals(readOnly(RejectReason.NO_REPLY_ACTION),
             CapabilityCheck.evaluate(dm(actions = listOf(direct.copy(title = null)))))
@@ -152,14 +136,12 @@ class CapabilityCheckTest {
             CapabilityCheck.evaluate(dm(actions = listOf(direct, threadWithoutInput))))
     }
 
-    @Test fun theReportedTwoActionShapeUsesTheThreadActionOnlyWithEvidence() {
+    @Test fun threadEvidenceSelectsTheThreadActionOfTheReportedPairInAnyConversation() {
         val thread = replyAction(keys = listOf("thread_text")).copy(title = "Reply in thread", semanticAction = 0, showsUserInterface = true)
         val direct = replyAction().copy(title = "Reply", semanticAction = 0, showsUserInterface = true)
-        listOf(false, true).forEach { group ->
-            val facts = dm(isGroup = group, title = "Paper room", actions = listOf(thread, direct))
-            assertEquals(Capability.Eligible(1, "reply_text", conversationReply = true), CapabilityCheck.evaluate(facts))
-            assertEquals(readOnly(RejectReason.THREAD_ROUTE_UNKNOWN), CapabilityCheck.evaluate(facts.copy(hasThreadMarker = true)))
-            assertEquals(Capability.Eligible(0, "thread_text"),
+        listOf(false to ConversationIdShape.DM, true to ConversationIdShape.CHANNEL).forEach { (group, id) ->
+            val facts = dm(isGroup = group, title = "Paper room", actions = listOf(thread, direct)).copy(conversationId = id)
+            assertEquals(Capability.Eligible(0, "thread_text", ReplyRule.THREAD_EVIDENCE),
                 CapabilityCheck.evaluate(facts.copy(hasThreadMarker = true, hasThreadEvidence = true)))
         }
     }

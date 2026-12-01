@@ -33,9 +33,10 @@ Android Auto requires both reply and mark-as-read actions, so it may hide these
 read-only copies. For every conversation type, Flack uses the phone notification's
 single free-form action with the REPLY semantic action. When Slack leaves that
 semantic unset, Flack accepts an exact "Reply" label only when it is the sole
-text action and the notification carries no known thread signal. Copies with
-both "Reply" and "Reply in thread" and no reply semantic stay read-only and
-carry a reply-availability explanation. Slack's default-true UI hint
+text action and the notification carries no known thread signal. When Slack
+offers both "Reply" and "Reply in thread" with no reply semantic, Flack uses
+"Reply" in a one-to-one DM and "Reply in thread" everywhere else, so a reply
+never lands in a channel by mistake. Slack's default-true UI hint
 does not block this plain reply when its PendingIntent starts no activity.
 Flack checks the original action's creator, mutability and actual intent kind
 before offering a reply. Ambiguous reply choices,

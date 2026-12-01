@@ -7,6 +7,7 @@ import androidx.core.app.NotificationCompat
 import tech.amditis.flack.core.Conversation
 import tech.amditis.flack.core.ApiRouteResolver
 import tech.amditis.flack.core.Message
+import tech.amditis.flack.core.NotificationFilter
 import tech.amditis.flack.core.ReplyActionFacts
 import tech.amditis.flack.core.RouteFieldProbe
 import tech.amditis.flack.core.RouteFields
@@ -98,6 +99,7 @@ object SlackNotificationParser {
             hasThreadEvidence = incomingTime != null && fields.extras.any { (key, value) ->
                 RouteFieldProbe.precedesMessageAsThreadTimestamp(key, value, incomingTime)
             },
+            conversationId = NotificationFilter.conversationIdShape(fields.shortcutId),
         )
         val group = sbn.groupKey.takeIf { notification.group != null || sbn.overrideGroupKey != null }
         val markers = notification.extras.keySet().filter(RouteFieldProbe::isThreadMarkerKey)
