@@ -2,6 +2,8 @@
 
 Status: Partial physical evidence. One API car reply is confirmed; native handoff and the full safety matrix remain unverified. Do not mark a planned step as a pass.
 
+The [parked review checklist](REVIEW_VALIDATION.md) groups the next routing, cancellation, failure-feedback and recovery checks. Track those results in [#88](https://github.com/jamditis/flack/issues/88); the checklist itself adds no device evidence.
+
 ## November 17, 2026 car test
 
 Flack 0.3.4 (10, release), Samsung SM-S928U, Android 17 (API 37), security patch 2026-10-05, Slack 26.11.20.0, Android Auto 18.0.664264-release. Head-unit version, connection mode, lock state and assistant version were not reported.
