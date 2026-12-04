@@ -307,7 +307,7 @@ class SlackAccountsTest {
         assertTrue(unconfigured.workspaces().isEmpty())
     }
 
-    @Test fun aRefreshThatCannotBeSavedRevokesTheNewTokens() {
+    @Test fun aRefreshThatCannotBeSavedRevokesOnlyTheNewTokens() {
         signIn()
         now += 43_200_000L - 60_000L
         respond = {
@@ -327,9 +327,124 @@ class SlackAccountsTest {
             assertEquals(SlackError.STORAGE, e.error)
         }
         assertEquals(
-            listOf("xoxe.xoxp-access-1", "xoxe-1-refresh-1", "xoxe.xoxp-access-2", "xoxe-1-refresh-2"),
+            listOf("xoxe.xoxp-access-2", "xoxe-1-refresh-2"),
             calls.filter { it.method == "auth.revoke" }.map { it.bearer },
         )
+        val kept = AccountStore(file, sealer).load().single()
+        assertEquals("xoxe.xoxp-access-1", kept.accessToken)
+        assertTrue(kept.unconfirmedRefresh)
+    }
+
+    @Test fun aStoppedRefreshKeepsBothGenerationsForRecoveryAndSignOut() {
+        class ProcessStopped : Error()
+        val oldTokens = listOf("xoxe.xoxp-access-1", "xoxe-1-refresh-1")
+        oldTokens.forEach { stopAt ->
+            signIn()
+            now += 43_200_000L - 60_000L
+            respond = { call ->
+                when (call.method) {
+                    "oauth.v2.access" -> grant("T0INVENTED1", "xoxe.xoxp-access-2", "xoxe-1-refresh-2")
+                    "auth.revoke" -> {
+                        // A separate store sees the new grant before any old credential is revoked.
+                        val onDisk = AccountStore(file, sealer).load().single()
+                        assertEquals("xoxe.xoxp-access-2", onDisk.accessToken)
+                        assertEquals(oldTokens, onDisk.staleTokens)
+                        if (call.bearer == stopAt) throw ProcessStopped()
+                        JSONObject("""{"ok":true,"revoked":true}""")
+                    }
+                    else -> error(call.method)
+                }
+            }
+            try {
+                accounts.accessToken("T0INVENTED1")
+                fail("the simulated stop must interrupt cleanup")
+            } catch (_: ProcessStopped) {
+                // A new process has only the persisted file, not the old store's cache.
+            }
+            val restarted = SlackAccounts(AccountStore(file, sealer), transport, "111.222") { now }
+            val before = calls.size
+            respond = { JSONObject("""{"ok":true,"revoked":true}""") }
+            assertEquals("xoxe.xoxp-access-2", restarted.accessToken("T0INVENTED1"))
+            assertEquals(before, calls.size)
+            assertFalse(restarted.workspaces().single().unconfirmedRefresh)
+            assertTrue(restarted.signOut("T0INVENTED1"))
+            assertEquals(
+                oldTokens + listOf("xoxe.xoxp-access-2", "xoxe-1-refresh-2"),
+                calls.drop(before).map { it.bearer },
+            )
+        }
+    }
+
+    @Test fun aCleanupSaveFailureKeepsTheNewGrantAndTheOldTokenList() {
+        signIn()
+        now += 43_200_000L - 60_000L
+        respond = { call ->
+            when (call.method) {
+                "oauth.v2.access" -> grant("T0INVENTED1", "xoxe.xoxp-access-2", "xoxe-1-refresh-2")
+                "auth.revoke" -> {
+                    // The grant was already saved; only the cleanup write fails.
+                    sealer.sealFailure = java.io.IOException("disk full")
+                    JSONObject("""{"ok":true,"revoked":true}""")
+                }
+                else -> error(call.method)
+            }
+        }
+        assertEquals("xoxe.xoxp-access-2", accounts.accessToken("T0INVENTED1"))
+        sealer.sealFailure = null
+        val restarted = SlackAccounts(AccountStore(file, sealer), transport, "111.222") { now }
+        val saved = restarted.workspaces().single()
+        assertEquals("xoxe.xoxp-access-2", saved.accessToken)
+        assertEquals("xoxe-1-refresh-2", saved.refreshToken)
+        assertEquals(listOf("xoxe.xoxp-access-1", "xoxe-1-refresh-1"), saved.staleTokens)
+        val before = calls.size
+        respond = { JSONObject("""{"ok":true,"revoked":true}""") }
+        assertTrue(restarted.signOut("T0INVENTED1"))
+        assertEquals(
+            listOf("xoxe.xoxp-access-1", "xoxe-1-refresh-1", "xoxe.xoxp-access-2", "xoxe-1-refresh-2"),
+            calls.drop(before).map { it.bearer },
+        )
+    }
+
+    @Test fun anUnsavedRefreshSlackDidNotRevokeIsReported() {
+        signIn()
+        now += 43_200_000L - 60_000L
+        respond = { call ->
+            when (call.method) {
+                "oauth.v2.access" -> {
+                    sealer.sealFailure = java.io.IOException("disk full")
+                    grant("T0INVENTED1", "xoxe.xoxp-access-2", "xoxe-1-refresh-2")
+                }
+                else -> throw SlackCallException(SlackError.NETWORK)
+            }
+        }
+        try {
+            accounts.accessToken("T0INVENTED1")
+            fail()
+        } catch (failure: SlackCallException) {
+            assertEquals(SlackError.STORAGE, failure.error)
+            assertEquals(SlackAccounts.NOT_REVOKED, failure.slackCode)
+        }
+        assertEquals(
+            listOf("xoxe.xoxp-access-2", "xoxe-1-refresh-2"),
+            calls.filter { it.method == "auth.revoke" }.map { it.bearer },
+        )
+        assertTrue(AccountStore(file, sealer).load().single().unconfirmedRefresh)
+    }
+
+    @Test fun aDelayedRejectionCannotInvalidateARefreshedAccessToken() {
+        signIn()
+        now += 43_200_000L - 60_000L
+        respond = { call ->
+            when (call.method) {
+                "oauth.v2.access" -> grant("T0INVENTED1", "xoxe.xoxp-access-2", "xoxe-1-refresh-2")
+                else -> JSONObject("""{"ok":true,"revoked":true}""")
+            }
+        }
+        assertEquals("xoxe.xoxp-access-2", accounts.accessToken("T0INVENTED1"))
+        accounts.recordAccessFailure("T0INVENTED1", "xoxe.xoxp-access-1", SlackCallException(SlackError.REFUSED, "token_revoked"))
+        val restarted = SlackAccounts(AccountStore(file, sealer), transport, "111.222") { now }
+        assertFalse(restarted.workspaces().single().needsSignIn)
+        assertEquals("xoxe.xoxp-access-2", restarted.accessToken("T0INVENTED1"))
     }
 
     @Test fun signOutRevokesAnOldAccessTokenSlackDidNotConfirm() {

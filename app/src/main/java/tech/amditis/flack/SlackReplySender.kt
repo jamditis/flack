@@ -28,7 +28,7 @@ class SlackReplySender(private val accounts: SlackAccounts, private val transpor
         val confirmed = try {
             SlackWorkspaceCheck(accounts, transport).confirmWithToken(destination.teamId, token)
         } catch (e: SlackCallException) {
-            val status = if (e.slackCode in setOf("token_revoked", "token_expired", "account_inactive")) {
+            val status = if (SlackAccounts.isTerminalAccessFailure(e)) {
                 HandoffStatus.NOT_SENT_SIGN_IN
             } else HandoffStatus.NOT_SENT
             return ApiReplyResult(status, e.slackCode)
@@ -45,6 +45,7 @@ class SlackReplySender(private val accounts: SlackAccounts, private val transpor
         val response = try {
             transport.call("chat.postMessage", form, token)
         } catch (e: SlackCallException) {
+            accounts.recordAccessFailure(destination.teamId, token, e)
             return failure(e)
         }
         // Slack's answer must name the same conversation and thread that Flack asked for.
@@ -56,6 +57,7 @@ class SlackReplySender(private val accounts: SlackAccounts, private val transpor
 
     private fun failure(e: SlackCallException): ApiReplyResult = when {
         e.error == SlackError.NETWORK -> ApiReplyResult(HandoffStatus.NOT_SENT)
+        SlackAccounts.isTerminalAccessFailure(e) -> ApiReplyResult(HandoffStatus.NOT_SENT_SIGN_IN, e.slackCode)
         e.error == SlackError.REFUSED && e.slackCode in REFUSALS -> ApiReplyResult(HandoffStatus.NOT_SENT, e.slackCode)
         // No answer, an unreadable answer, or an error that can follow a partial success.
         else -> ApiReplyResult(HandoffStatus.OUTCOME_UNKNOWN, e.slackCode)
