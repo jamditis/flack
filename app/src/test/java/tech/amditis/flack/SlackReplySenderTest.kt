@@ -2,6 +2,7 @@ package tech.amditis.flack
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -36,8 +37,9 @@ class SlackReplySenderTest {
         val call = Call(method, form, bearer).also(calls::add)
         when (method) {
             "auth.test" -> {
-                checkFailure?.let { throw it }
+                val failure = checkFailure
                 afterCheck()
+                failure?.let { throw it }
                 JSONObject().put("ok", true).put("team_id", authTeam)
             }
             else -> respond(call)
@@ -45,7 +47,8 @@ class SlackReplySenderTest {
     }
     private var now = 1_000_000L
     private val store by lazy { AccountStore(folder.root.resolve("slack-accounts.bin"), PlainSealer) }
-    private val sender by lazy { SlackReplySender(SlackAccounts(store, transport, "111.222") { now }, transport) }
+    private val accounts by lazy { SlackAccounts(store, transport, "111.222") { now } }
+    private val sender by lazy { SlackReplySender(accounts, transport) }
 
     private val channel = ApiDestination("T0PAPER001", "D0KITES001")
 
@@ -95,12 +98,105 @@ class SlackReplySenderTest {
 
     @Test fun aDocumentedRefusalIsNotSentWithSlacksCode() {
         signedIn()
-        listOf("channel_not_found", "not_in_channel", "is_archived", "ratelimited", "rate_limited", "restricted_action_thread_locked").forEach { code ->
+        listOf("channel_not_found", "not_in_channel", "is_archived", "ratelimited", "rate_limited", "restricted_action_thread_locked",
+            "invalid_auth", "not_authed", "missing_scope").forEach { code ->
             calls.clear()
             respond = { throw SlackCallException(SlackError.REFUSED, code) }
             assertEquals(ApiReplyResult(HandoffStatus.NOT_SENT, code), sender.send(channel, "On my way"))
             assertEquals(1, posts().size)
+            assertFalse(store.load().single().needsSignIn)
         }
+    }
+
+    @Test fun terminalPostFailuresRequestSignInAndStopLaterOffers() {
+        listOf("token_revoked", "token_expired", "account_inactive").forEach { code ->
+            signedIn()
+            calls.clear()
+            respond = { throw SlackCallException(SlackError.REFUSED, code) }
+            assertEquals(ApiReplyResult(HandoffStatus.NOT_SENT_SIGN_IN, code), sender.send(channel, "On my way"))
+            assertEquals(1, posts().size)
+            // Reopen the file to check that a process restart keeps the failure state.
+            val restarted = SlackAccounts(AccountStore(folder.root.resolve("slack-accounts.bin"), PlainSealer), transport, "111.222") { now }
+            assertTrue(restarted.workspaces().single().needsSignIn)
+            calls.clear()
+            assertFalse(SlackWorkspaceCheck(restarted, transport).confirm(channel.teamId))
+            assertEquals(ApiReplyResult(HandoffStatus.NOT_SENT_SIGN_IN), SlackReplySender(restarted, transport).send(channel, "Try later"))
+            assertTrue(calls.isEmpty())
+        }
+    }
+
+    @Test fun terminalWorkspaceFailuresRequestSignInWithoutPosting() {
+        listOf("token_revoked", "token_expired", "account_inactive").forEach { code ->
+            signedIn()
+            calls.clear()
+            checkFailure = SlackCallException(SlackError.REFUSED, code)
+            assertEquals(ApiReplyResult(HandoffStatus.NOT_SENT_SIGN_IN, code), sender.send(channel, "On my way"))
+            assertTrue(store.load().single().needsSignIn)
+            assertTrue(posts().isEmpty())
+            calls.clear()
+            assertFalse(SlackWorkspaceCheck(accounts, transport).confirm(channel.teamId))
+            assertTrue(calls.isEmpty())
+        }
+    }
+
+    private fun replacementSignInResponse(call: Call): JSONObject = when (call.method) {
+        "oauth.v2.access" -> JSONObject(
+            """{"ok":true,"team":{"id":"T0PAPER001"},"authed_user":{"id":"U0RILEY001","scope":"chat:write,search:read,users:read",
+            "access_token":"xoxe.xoxp-access-2","refresh_token":"xoxe-1-refresh-2","expires_in":43200,"token_type":"user"}}""",
+        )
+        "auth.revoke" -> JSONObject("""{"ok":true,"revoked":true}""")
+        else -> error(call.method)
+    }
+
+    @Test fun aDelayedPostFailureDoesNotDisableAReplacementSignIn() {
+        signedIn()
+        respond = { call ->
+            if (call.method == "chat.postMessage") {
+                accounts.complete("replacement-code", "replacement-verifier")
+                throw SlackCallException(SlackError.REFUSED, "token_revoked")
+            }
+            replacementSignInResponse(call)
+        }
+        assertEquals(HandoffStatus.NOT_SENT_SIGN_IN, sender.send(channel, "On my way").status)
+        assertEquals(1, posts().size)
+        assertEquals("xoxe.xoxp-access-1", posts().single().bearer)
+        assertEquals("xoxe.xoxp-access-2", store.load().single().accessToken)
+        assertFalse(store.load().single().needsSignIn)
+        respond = { posted() }
+        assertEquals(HandoffStatus.POSTED, sender.send(channel, "A fresh reply").status)
+        assertEquals("xoxe.xoxp-access-2", posts().last().bearer)
+    }
+
+    @Test fun aDelayedWorkspaceFailureDoesNotDisableAReplacementSignIn() {
+        signedIn()
+        checkFailure = SlackCallException(SlackError.REFUSED, "token_revoked")
+        respond = ::replacementSignInResponse
+        afterCheck = {
+            // Complete another sign-in while the old auth.test response is in flight.
+            afterCheck = {}
+            checkFailure = null
+            accounts.complete("replacement-code", "replacement-verifier")
+        }
+        assertEquals(HandoffStatus.NOT_SENT_SIGN_IN, sender.send(channel, "On my way").status)
+        assertTrue(posts().isEmpty())
+        assertEquals("xoxe.xoxp-access-2", store.load().single().accessToken)
+        assertFalse(store.load().single().needsSignIn)
+        respond = { posted() }
+        assertEquals(HandoffStatus.POSTED, sender.send(channel, "A fresh reply").status)
+    }
+
+    @Test fun aDelayedFailureDoesNotRestoreASignedOutWorkspace() {
+        signedIn()
+        respond = { call ->
+            if (call.method == "chat.postMessage") {
+                accounts.signOut(channel.teamId)
+                throw SlackCallException(SlackError.REFUSED, "token_revoked")
+            }
+            JSONObject("""{"ok":true,"revoked":true}""")
+        }
+        assertEquals(HandoffStatus.NOT_SENT_SIGN_IN, sender.send(channel, "On my way").status)
+        assertTrue(store.load().isEmpty())
+        assertEquals(1, posts().size)
     }
 
     @Test fun aFailureThatMayFollowAPartialPostIsUnknownAndNeverRetried() {

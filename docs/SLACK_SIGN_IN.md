@@ -84,7 +84,9 @@ Some workspaces let only admins approve apps, and some let people request an app
 
 Access tokens expire after 12 hours. Each refresh returns a new refresh token, and the old one stops working after a short grace period. Refresh tokens for PKCE apps expire after 30 days. Refresh sends `client_id`, `grant_type=refresh_token` and `refresh_token`, with no secret.
 
-Flack refreshes a workspace's token only when it needs it: before a lookup or a reply, and at sign-out. It does no background refreshing. One refresh runs at a time, because Slack revokes tokens beyond two active ones. If Slack refuses the refresh token, that workspace shows "sign in again" on the phone, and its messages fall back to the original action or read-only. A person who does not use Flack for 30 days signs in again.
+Flack refreshes a workspace's token only when it needs it, before a lookup or a reply. It does no background refreshing. One refresh runs at a time, because Slack revokes tokens beyond two active ones. Flack saves the new credentials and the previous tokens before revoking the previous tokens. If the process stops during cleanup, the next process can use the saved grant and retry revocation at sign-out.
+
+If Slack refuses the refresh token, that workspace shows "sign in again" on the phone, and its messages fall back to the original action or read-only. An access token that Slack reports as revoked or expired, or an inactive account, also requires sign-in after either a workspace check or a post attempt. Flack records that state only if the rejected access token still matches the saved credential; a late error cannot invalidate a newer sign-in or refresh. The error `invalid_auth` can also indicate a workspace IP restriction, so it does not by itself invalidate the saved sign-in. A person who does not use Flack for 30 days signs in again.
 
 ### Costs and risks
 
@@ -120,10 +122,10 @@ The content-free test report shows **Reply offered through the Slack API** and c
 
 1. The registry validates and consumes the car reply token once.
 2. Flack obtains the pinned workspace's current token, refreshing when needed.
-3. `auth.test` must still return that workspace's ID under the exact token used to post. Failure or mismatch sends nothing.
+3. `auth.test` must still return that workspace's ID under the exact token used to post. Failure or mismatch sends nothing. A terminal credential failure also marks the matching sign-in for renewal and produces **Not sent: sign in again** feedback.
 4. Flack checks that the car copy is still current, then calls `chat.postMessage` once with only `channel` and escaped `text`. It never sends `thread_ts`.
 5. A confirmed response names the requested conversation and has no thread timestamp. The status is **Posted to Slack (Slack confirmed)**. An answer naming another place is reported as unconfirmed.
-6. A definite refusal such as `channel_not_found`, `not_in_channel` or `is_archived` is **Not sent**, with Slack's content-free error code in the test report. The copy is reposted without a reply action. No other destination is tried.
+6. A definite refusal such as `channel_not_found`, `not_in_channel` or `is_archived` is **Not sent**, with Slack's content-free error code in the test report. A terminal credential failure produces the same sign-in feedback as a failed workspace check and updates only the matching saved credential. The copy is reposted without a reply action. No other destination is tried.
 7. An interruption after posting may have begun, an unreadable response, or an error that can follow partial success is **Outcome unknown**. Nothing is retried.
 
 Network work runs off the main thread, with a 5-second connect timeout and 10-second read timeout. The broadcast is not held open; the bound notification listener keeps the process running. Reply text lives only in memory. Source removal or replacement while waiting for a token or workspace check prevents the post. Sign-in scopes stay unchanged.

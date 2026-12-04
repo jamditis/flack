@@ -8,6 +8,10 @@ class SlackWorkspaceCheck(private val accounts: SlackAccounts, private val trans
     }
 
     /** Dispatch checks the exact token it will use to post. */
-    fun confirmWithToken(teamId: String, token: String): Boolean =
+    fun confirmWithToken(teamId: String, token: String): Boolean = try {
         transport.call("auth.test", emptyMap(), token).optString("team_id") == teamId
+    } catch (failure: SlackCallException) {
+        accounts.recordAccessFailure(teamId, token, failure)
+        throw failure
+    }
 }

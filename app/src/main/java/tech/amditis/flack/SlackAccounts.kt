@@ -199,6 +199,24 @@ class SlackAccounts(
     }
 
     /**
+     * Stops offering a credential Slack has rejected. A delayed failure must not
+     * invalidate a newer refresh or sign-in for the same workspace.
+     * Storage trouble must not replace the caller's known Slack refusal.
+     */
+    @Synchronized
+    fun recordAccessFailure(teamId: String, accessToken: String, failure: SlackCallException) {
+        if (!isTerminalAccessFailure(failure)) return
+        try {
+            val current = store.load().firstOrNull { it.teamId == teamId } ?: return
+            if (current.accessToken != accessToken || current.needsSignIn) return
+            replace(current.copy(needsSignIn = true))
+        } catch (_: SlackCallException) {
+            // The current attempt still reports the auth failure. A later check can
+            // save it when storage works again; no message is retried here.
+        }
+    }
+
+    /**
      * Revokes and forgets [teamId]. With token rotation, auth.revoke revokes only
      * the token it is given, so every token Flack holds for it is revoked.
      * True only when Slack confirmed all of them.
@@ -246,17 +264,25 @@ class SlackAccounts(
         }
         val grant = parseGrant(response, previous = token)
         // Refresh leaves the earlier access token valid until it expires, and the redeemed
-        // refresh token valid for a short grace period. Revoke them, and keep the ones Slack
-        // did not confirm, so sign-out can try again.
-        val stale = (token.staleTokens + token.accessToken + refreshToken).filterNot(::revoke)
-        val fresh = grant.copy(staleTokens = stale, unconfirmedRefresh = token.unconfirmedRefresh)
+        // refresh token valid for a short grace period. Save both generations before
+        // revoking anything, so a stopped process can use and sign out the new grant.
+        val stale = tokensOf(token).distinct().filterNot { it == grant.accessToken || it == grant.refreshToken }
+        val saved = grant.copy(staleTokens = stale, unconfirmedRefresh = token.unconfirmedRefresh)
         try {
-            replace(fresh)
+            replace(saved)
         } catch (e: SlackCallException) {
             // The file keeps the redeemed refresh token, which soon stops working, and
             // nothing could sign out the new tokens later: revoke them now.
-            revokeAll(fresh)
-            throw e
+            throw unsaved(grant, e)
+        }
+        val fresh = saved.copy(staleTokens = saved.staleTokens.filterNot(::revoke))
+        if (fresh != saved) {
+            try {
+                replace(fresh)
+            } catch (_: SlackCallException) {
+                // The new grant and every old token remain on disk. Sign-out can
+                // retry cleanup, including tokens Slack has already revoked.
+            }
         }
         return fresh
     }
@@ -312,6 +338,13 @@ class SlackAccounts(
 
         /** Slack errors that mean the token given can never work again. */
         private val DEAD_TOKEN_ERRORS = setOf("token_expired", "token_revoked")
+
+        /** A definite rejection of an access token, not a network or workspace policy failure. */
+        fun isTerminalAccessFailure(failure: SlackCallException): Boolean =
+            failure.error == SlackError.REFUSED && failure.slackCode in TERMINAL_ACCESS_ERRORS
+
+        // invalid_auth can also mean the workspace rejected the request's IP address.
+        private val TERMINAL_ACCESS_ERRORS = setOf("token_revoked", "token_expired", "account_inactive")
 
         /** Slack errors that mean the refresh token can never work again. */
         // Not invalid_auth: Slack also sends it for a request from an IP address the workspace does not allow.
