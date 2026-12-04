@@ -35,8 +35,8 @@ sealed interface Observation<A : Any> {
     /** The same content seen again. Nothing changes and no new token is made. */
     class Unchanged<A : Any> : Observation<A>
 
-    /** Present when the listener connected. Not a new arrival, so not forwarded. */
-    class Baseline<A : Any> : Observation<A>
+    /** Already seen before forwarding began. Updated actions can still disable another reply. */
+    class Baseline<A : Any>(val replyDisabled: List<Binding<A>> = emptyList()) : Observation<A>
 
 }
 
@@ -152,9 +152,12 @@ class SessionRegistry<A : Any>(
         }
         if (existing == null) {
             val baselineFingerprint = baseline.remove(notificationKey)
-            if (baselineFingerprint == fingerprint && previousActions == actions.toSet()) {
+            // The listener retains the newest incoming message across pause/reconnect.
+            // Changes to its title, history or reply actions do not make it a new arrival.
+            if (baselineFingerprint != null && (sameNewestMessage ||
+                    (baselineFingerprint == fingerprint && previousActions == actions.toSet()))) {
                 baseline[notificationKey] = fingerprint
-                return Observation.Baseline()
+                return Observation.Baseline(disabled)
             }
         }
 

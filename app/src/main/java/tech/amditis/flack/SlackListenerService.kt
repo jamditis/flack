@@ -112,6 +112,20 @@ class SlackListenerService : NotificationListenerService() {
             a.actions.isNotEmpty() && a.actions.toSet() == b.actions.toSet()
     }
 
+    private fun sameNewestIncoming(previous: Source?, current: Source): Boolean {
+        val incoming = previous?.latestIncoming ?: return false
+        if (incoming != current.latestIncoming) return false
+        val first = previous.identity ?: return false
+        val second = current.identity ?: return false
+        return compatibleMessageIds(first, second)
+    }
+
+    /** Missing identifiers may be filled in later; conflicting known IDs identify different messages. */
+    private fun compatibleMessageIds(a: ParsedNotification.MessageIdentity, b: ParsedNotification.MessageIdentity): Boolean =
+        (a.conversationId == null || b.conversationId == null || a.conversationId == b.conversationId) &&
+            (a.senderKey == null || b.senderKey == null || a.senderKey == b.senderKey) &&
+            (a.workspaceIds.isEmpty() || b.workspaceIds.isEmpty() || a.workspaceIds == b.workspaceIds)
+
     /** Group membership alone cannot establish that the child carries the summary's message. */
     private fun coversSummary(child: Source, summary: Source): Boolean {
         if (child.summary || !child.readable || child.group == null || child.group != summary.group) return false
@@ -122,14 +136,7 @@ class SlackListenerService : NotificationListenerService() {
         if (childMessage.message.text != summaryMessage.message.text ||
             childMessage.message.timestampMillis != summaryMessage.message.timestampMillis
         ) return false
-        if (childMessage.conversationId != null && summaryMessage.conversationId != null &&
-            childMessage.conversationId != summaryMessage.conversationId
-        ) return false
-        if (childMessage.senderKey != null && summaryMessage.senderKey != null &&
-            childMessage.senderKey != summaryMessage.senderKey
-        ) return false
-        return childMessage.workspaceIds.isEmpty() || summaryMessage.workspaceIds.isEmpty() ||
-            childMessage.workspaceIds == summaryMessage.workspaceIds
+        return compatibleMessageIds(childMessage, summaryMessage)
     }
 
     private fun rememberMessage(message: GroupMessage?, key: String) {
@@ -187,7 +194,7 @@ class SlackListenerService : NotificationListenerService() {
         val previousSource = sources.put(sbn.key, source)
         val structureChanged = previousSource != null && (previousSource.group != source.group ||
             previousSource.summary != source.summary || previousSource.messaging != source.messaging)
-        val sameNewestMessage = previousSource?.latestIncoming == source.latestIncoming
+        val sameNewestMessage = sameNewestIncoming(previousSource, source)
         val message = groupMessage(source, parsed)
         val previousKey = message?.let { seenMessages[it] }?.takeIf { it != sbn.key }
         val replacesKey = if (source.summary || source.group == null) null else sources.entries.firstOrNull { (key, summary) ->
@@ -304,6 +311,7 @@ class SlackListenerService : NotificationListenerService() {
     ) {
         val action = capability?.let { parsed.actionIntents[it.actionIndex] }
         val original = parsed.facts.conversation ?: return
+        val source = describeSource(parsed)
         val isThreadReply = capability?.let { CapabilityCheck.isThreadReply(parsed.facts.replyActions[it.actionIndex]) } == true
         val conversation = if (isThreadReply && original.title?.contains("thread", ignoreCase = true) != true) {
             original.copy(title = "${CapabilityCheck.contextLabel(original)} · thread")
@@ -312,7 +320,7 @@ class SlackListenerService : NotificationListenerService() {
         when (val result = BridgeState.registry.observe(sbn.key, parsed.fingerprint, action, capability?.resultKey, newestFromSelf,
             parsed.actionIntents.filterNotNull(), apiLookupPending = readOnly != null && allowApiLookup,
             replacesKey = replacesKey, forceGeneration = structureChanged, sameNewestMessage = sameNewestMessage,
-            sameMessage = sameMessageKeys(sbn.key, describeSource(parsed)))) {
+            sameMessage = sameMessageKeys(sbn.key, source))) {
             is Observation.Publish -> {
                 refreshBindings(result.replyDisabled)
                 val sharedAction = action != null && !result.binding.canReply
@@ -337,7 +345,6 @@ class SlackListenerService : NotificationListenerService() {
                     if (sharedAction) BridgeState.countAmbiguous()
                     if (capability != null && result.binding.canReply) BridgeState.countReplyRule(capability.rule)
                     if (!allowApiLookup) replyProblem?.let(BridgeState::countReadOnly)
-                    val source = describeSource(parsed)
                     rememberMessage(groupMessage(source, parsed), sbn.key)
                     // Withdraw a summary only after a readable child has taken its place.
                     if (!source.summary && source.group != null) {
@@ -351,7 +358,12 @@ class SlackListenerService : NotificationListenerService() {
                     resolveBeforePublishing(sbn, parsed, readOnly, result, updateAttempt)
                 }
             }
-            is Observation.Unchanged, is Observation.Baseline -> Unit
+            is Observation.Baseline -> {
+                refreshBindings(result.replyDisabled)
+                // A later child must also recognize the baseline's updated display metadata.
+                rememberMessage(groupMessage(source, parsed), sbn.key)
+            }
+            is Observation.Unchanged -> Unit
         }
     }
 

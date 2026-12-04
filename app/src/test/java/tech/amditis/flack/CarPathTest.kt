@@ -156,6 +156,95 @@ class CarPathTest {
         assertEquals(0, manager.size())
     }
 
+    @Test fun baselineTitleActionAndHistoryUpdatesStayQuietUntilANewMessageArrives() {
+        val before = BridgeState.forwarded
+        listener.onCarConnectionChanged(false)
+        post(SyntheticSlack.dm(app))
+        listener.onCarConnectionChanged(true)
+        val updatedAction = SyntheticSlack.replyIntent(app, "updated-dm-action")
+        post(SyntheticSlack.dm(app, title = "Paper room", reply = updatedAction, shortcutId = "D0PAPER001").also {
+            it.notification.extras.putString("test.workspace", "T0PAPER001")
+        })
+        post(SyntheticSlack.dm(app, title = "Paper room", reply = updatedAction,
+            shortcutId = "D0PAPER001", extraMessages = listOf("Riley Example" to "Older paper plans"), timestampStartMillis = 999L).also {
+            it.notification.extras.putString("test.workspace", "T0PAPER001")
+        })
+        assertEquals(0, manager.size())
+        assertEquals(0, BridgeState.registry.bindingCount())
+        assertEquals(before, BridgeState.forwarded)
+
+        post(SyntheticSlack.dm(app, title = "Paper room", reply = updatedAction,
+            text = "A new paper boat", timestampStartMillis = 1_001L))
+        assertEquals(1, manager.size())
+        assertEquals(before + 1, BridgeState.forwarded)
+        replyFromCar("Ready to fold")
+        assertEquals("updated-dm-action", slackReplies().single().getStringExtra("conversation"))
+    }
+
+    @Test fun matchingBaselineTextDoesNotHideAKnownConversationOrWorkspaceChange() {
+        listOf("D0PAPER002" to "T0PAPER001", "D0PAPER001" to "T0PAPER002").forEachIndexed { index, (conversation, workspace) ->
+            val key = "reused-key-$index"
+            listener.onCarConnectionChanged(false)
+            post(SyntheticSlack.dm(app, key = key, shortcutId = "D0PAPER001").also {
+                it.notification.extras.putString("test.workspace", "T0PAPER001")
+            })
+            listener.onCarConnectionChanged(true)
+            val before = BridgeState.forwarded
+            val action = SyntheticSlack.replyIntent(app, "new-destination-$index")
+            post(SyntheticSlack.dm(app, key = key, shortcutId = conversation, reply = action).also {
+                it.notification.extras.putString("test.workspace", workspace)
+            })
+            assertEquals(1, manager.size())
+            assertEquals(before + 1, BridgeState.forwarded)
+            assertEquals(action, BridgeState.registry.findBinding { it.notificationKey == key }!!.action)
+        }
+    }
+
+    @Test fun aPausedMessageDoesNotReturnWhenItsTitleChangesAfterResume() {
+        post(SyntheticSlack.dm(app))
+        val held = replyAction()
+        val before = BridgeState.forwarded
+        BridgeState.setEnabled(app, false)
+        BridgeState.setEnabled(app, true)
+        post(SyntheticSlack.dm(app, title = "Renamed paper room"))
+        assertEquals(0, manager.size())
+        assertEquals(before, BridgeState.forwarded)
+        fire(held, "Expired reply")
+        assertTrue(slackReplies().isEmpty())
+    }
+
+    @Test fun recoveredBaselineUpdatesDoNotReplayMessagesFromBeforeTheListenerConnected() {
+        listener.onListenerDisconnected()
+        listener.activeSources = { arrayOf(SyntheticSlack.dm(app)) }
+        listener.onListenerConnected()
+        listener.onCarConnectionChanged(true)
+        post(SyntheticSlack.dm(app, title = "Paper room"))
+        assertEquals(0, manager.size())
+        assertEquals(0, BridgeState.registry.bindingCount())
+        post(SyntheticSlack.dm(app, title = "Paper room", text = "New plans after reconnect"))
+        assertEquals(1, manager.size())
+        listener.onListenerDisconnected()
+    }
+
+    @Test fun aBaselineActionUpdateDisablesTheSharedReplyOnAnActiveCopy() {
+        listener.onCarConnectionChanged(false)
+        post(SyntheticSlack.dm(app, key = "baseline", reply = SyntheticSlack.replyIntent(app, "old-op")))
+        listener.onCarConnectionChanged(true)
+        val shared = SyntheticSlack.replyIntent(app, "shared-op")
+        post(SyntheticSlack.dm(app, key = "active", reply = shared, text = "A separate paper boat"))
+        val held = replyAction()
+        val before = BridgeState.forwarded
+        post(SyntheticSlack.dm(app, key = "baseline", reply = shared))
+        assertEquals(1, manager.size())
+        assertEquals(before, BridgeState.forwarded)
+        assertFalse(BridgeState.registry.findBinding { it.notificationKey == "active" }!!.canReply)
+        assertNull(BridgeState.registry.findBinding { it.notificationKey == "baseline" })
+        assertTrue(carCopy().actions.isNullOrEmpty())
+        assertNotNull(quietReplyAction())
+        fire(held, "Held reply")
+        assertTrue(slackReplies().isEmpty())
+    }
+
     @Test fun aListenerDisconnectForgetsTheCarUntilTheNewObserverReports() {
         // CarConnection answers asynchronously after a reconnect, so a stale "connected"
         // must not let a message through before it does.

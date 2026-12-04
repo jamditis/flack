@@ -174,6 +174,7 @@ These come from Android documentation and AOSP behavior that could not be verifi
 - **Repeated readout:** Flack sends up to the last 10 messages of a conversation on each update. Check whether Android Auto reads earlier messages again when a new one arrives (R17).
 - **Reply after idle:** reply with the screen off after a long idle and in Doze. Slack's action relies on a short background-start allowance that holds only while the listener is bound (R22, R28).
 - **Rebinding:** after an app update and after a reboot, check that new DMs still reach the car without toggling notification access (R23, R27).
+- **Existing messages:** receive a synthetic DM before connecting or while paused. Connect or resume, then trigger a notification update that changes only its title, history or reply actions. The old message must stay quiet; a new incoming message must still alert. Repeat after listener recovery and with a summary followed by its child.
 - **Refused reply:** an empty and an over-limit reply. The car should not report success, and the copy should stay usable (G4).
 - **Samsung sleeping apps:** with battery set to unrestricted, check Flack is not on Samsung's sleeping or deep sleeping lists after a day.
 - **Duplicate readout:** check that Slack itself does not also appear in Android Auto. If a Slack update adds native support, drivers would hear each DM twice.

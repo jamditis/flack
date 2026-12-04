@@ -125,7 +125,7 @@ Supported notification formats are described in the capability table in docs/ROA
 
 ## 7. Message updates and session behavior
 
-On connection, establish a baseline of active notifications. The initial product forwards newly received eligible messages; it does not replay the entire notification shade. On recovery, reconcile current state without treating existing messages as new arrivals.
+On connection, establish a baseline of active notifications. The initial product forwards newly received eligible messages; it does not replay the entire notification shade. On recovery, reconcile current state without treating existing messages as new arrivals. A baseline stays unpublished when its newest incoming message is unchanged, even if its title, older history or reply actions change. Record updated actions so they still prevent shared-action replies.
 
 Suppress group-summary duplicates when actionable child notifications represent the same messages. Do not collapse multiple destinations into a summary that offers one ambiguous reply. Deduplicate repeated callbacks and repeated message history using source identity and in-memory fingerprints. Preserve message order using available timestamps and document a stable fallback where timestamps are missing.
 
