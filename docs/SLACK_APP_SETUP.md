@@ -23,8 +23,6 @@ oauth_config:
   scopes:
     user:
       - chat:write
-      - search:read
-      - users:read
   pkce_enabled: true
 settings:
   org_deploy_enabled: false
@@ -33,7 +31,7 @@ settings:
 ```
 
 - `tech.amditis.flack://oauth` is the only redirect. It opens Flack on the phone after you sign in.
-- User scopes only, no bot user. Sign-in keeps all three scopes so existing sign-ins work with API replies. Flack uses the token to confirm the workspace with `auth.test`, post a confirmed top-level reply with `chat.postMessage`, and sign out. This reply route does not search messages or read names.
+- User scopes only, no bot user. `chat:write` is the only requested and required scope. Flack uses the token to confirm the workspace with `auth.test`, post a confirmed top-level reply with `chat.postMessage`, and sign out. Workspace confirmation and token revocation need no additional scopes. Existing grants with extra scopes still work; Flack does not search messages or read a user directory.
 - Token rotation is on: access tokens last 12 hours and Flack refreshes them when needed.
 
 ## Create the app
@@ -41,7 +39,7 @@ settings:
 1. Go to https://api.slack.com/apps and choose **Create New App**, then **From a manifest**.
 2. Pick the first test workspace. It becomes the app's development workspace.
 3. Choose YAML, paste the manifest above, and create the app.
-4. Open **OAuth & Permissions**. Check that the redirect URL is `tech.amditis.flack://oauth`, that PKCE is on, and that the user token scopes are `chat:write`, `search:read` and `users:read`. If the PKCE setting asks you to confirm the public-client change, confirm it. This is the one-way step above.
+4. Open **OAuth & Permissions**. Check that the redirect URL is `tech.amditis.flack://oauth`, that PKCE is on, and that `chat:write` is the only user token scope. If the PKCE setting asks you to confirm the public-client change, confirm it. This is the one-way step above.
 5. Open **Basic Information**. Copy the **Client ID**. Optional: add an app icon. You do not need the client secret: Flack never uses it.
 
 ## Give the Client ID to the build
@@ -64,6 +62,18 @@ settings:
 ## Workspaces you are not an admin of
 
 If a workspace lets only admins approve apps, Slack's sign-in page shows that approval is needed instead of **Allow**. Where the workspace allows it, the person can send a request. A workspace admin approves Flack under the workspace's app management settings. Then the person taps **Add a Slack workspace** again. Flack shows "Slack did not finish signing in" until then.
+
+## Update an existing Slack app
+
+This repository change does not update the live Slack app or revoke any existing permission. The maintainer rolls out the scope reduction:
+
+1. Ship the build that accepts a `chat:write`-only grant. Older builds require all three scopes and reject that grant.
+2. In the existing Slack app's **OAuth & Permissions** settings, remove `search:read` and `users:read` from user token scopes. Keep `chat:write`, the redirect, PKCE and token rotation as shown above.
+3. Use a test workspace with no existing Flack installation and an account with no previous Flack authorization to sign in with the updated build. Check that Slack's consent asks only for posting permission, then verify one DM reply and sign-out. Record the requested and granted scope names without tokens or workspace identifiers.
+
+Existing broader grants remain usable. An app update, token refresh or another sign-in does not remove permissions already granted. Slack's [OAuth scopes are additive](https://docs.slack.dev/authentication/installing-with-oauth/), and [removing a configured scope leaves existing tokens unchanged](https://docs.slack.dev/app-management/distribution/).
+
+To reduce an existing authorization, remove that authorization in Slack before signing in again with the updated build and app settings. Ask the workspace admin if Slack requires removing the workspace installation; that also affects its other users. Flack's **Sign out** revokes the tokens it holds, but with [token rotation](https://docs.slack.dev/authentication/using-token-rotation/) this does not remove the installation. Verify the new consent before treating an existing account's permissions as reduced.
 
 ## Check it
 

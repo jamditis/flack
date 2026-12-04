@@ -9,7 +9,9 @@ object SlackOAuth {
     const val AUTHORIZE_URL = "https://slack.com/oauth/v2/authorize"
     /** A custom scheme: Slack treats it as a desktop redirect, with a secretless refresh. */
     const val REDIRECT_URI = "tech.amditis.flack://oauth"
-    val USER_SCOPES = listOf("chat:write", "search:read", "users:read")
+    // The current reply route needs no search or user-directory access. Existing
+    // grants may carry more scopes; SlackAccounts only requires this minimum.
+    val USER_SCOPES = listOf("chat:write")
 
     /** URL-safe Base64 of 32 random bytes: 43 characters, inside RFC 7636's 43 to 128. */
     fun verifier(random: ByteArray): String {

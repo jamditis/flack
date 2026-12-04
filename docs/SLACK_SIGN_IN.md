@@ -28,18 +28,24 @@ The November 20 probe still found no verified field that distinguishes a thread 
 
 One Slack app, owned by the maintainer, with public distribution turned on and not listed in the Slack Marketplace. Any person in any workspace can sign in with it. The manifest and setup steps are in [SLACK_APP_SETUP.md](SLACK_APP_SETUP.md).
 
-Flack asks for user token scopes only, and has no bot user.
+Flack asks for one user token scope and has no bot user.
 
 | Scope | Why |
 | --- | --- |
 | `chat:write` | Post the reply as the signed-in person with `chat.postMessage` |
-| `search:read` | Granted by existing sign-ins; unused by the top-level reply route |
-| `users:read` | Granted by existing sign-ins; unused by the top-level reply route |
 
-The first-reply experiment keeps these scopes so existing sign-ins remain usable.
-It makes no search, history, thread-history or user-name lookup. Its destination
-comes from notification identifiers; `auth.test` confirms the workspace without
-additional scopes ([Slack reference](https://docs.slack.dev/reference/methods/auth.test/)).
+New sign-ins request and require only `chat:write`. Existing grants that also
+include `search:read`, `users:read` or other scopes remain usable. Accepting extra
+scopes does not make Flack use them. It makes no search, history, thread-history
+or user-directory lookup. Its destination comes from notification identifiers;
+`auth.test` confirms the workspace without additional scopes
+([Slack reference](https://docs.slack.dev/reference/methods/auth.test/)).
+
+Reducing requested scopes does not revoke older permissions. Slack keeps scopes
+on existing tokens until they are revoked; its OAuth grants are additive.
+The maintainer must update the live Slack app and verify a fresh consent in a
+test workspace. [Slack app setup](SLACK_APP_SETUP.md#update-an-existing-slack-app)
+describes rollout and removal of an older authorization.
 
 ## Sign-in
 
@@ -64,7 +70,7 @@ Another app can register the same scheme and receive the redirect. PKCE covers t
 
 1. The person taps **Add a Slack workspace** on the phone.
 2. Flack makes a random 32-byte `code_verifier` and a random `state`, in memory only. The `code_challenge` is the URL-safe Base64 SHA-256 of the verifier, method `S256`, the only method Slack supports.
-3. Flack opens `https://slack.com/oauth/v2/authorize` in the default browser with `client_id`, an empty `scope`, `user_scope=chat:write,search:read,users:read`, `redirect_uri`, `state`, `code_challenge` and `code_challenge_method=S256`. The browser is used, never a WebView, so Flack never sees the Slack password (RFC 8252). The person picks the workspace on Slack's page.
+3. Flack opens `https://slack.com/oauth/v2/authorize` in the default browser with `client_id`, an empty `scope`, `user_scope=chat:write`, `redirect_uri`, `state`, `code_challenge` and `code_challenge_method=S256`. The browser is used, never a WebView, so Flack never sees the Slack password (RFC 8252). The person picks the workspace on Slack's page.
 4. Slack redirects to `tech.amditis.flack://oauth`, which opens Flack.
 5. Flack accepts the result only when `state` matches the one pending attempt, and uses that attempt once. A result with the wrong state is refused and leaves the real attempt pending. An `error`, a missing code or a second result ends the attempt.
 6. Flack posts `client_id`, `code`, `code_verifier` and `redirect_uri` to `oauth.v2.access` over HTTPS and keeps the user token from `authed_user` for the workspace in `team`.
@@ -128,7 +134,7 @@ The content-free test report shows **Reply offered through the Slack API** and c
 6. A definite refusal such as `channel_not_found`, `not_in_channel` or `is_archived` is **Not sent**, with Slack's content-free error code in the test report. A terminal credential failure produces the same sign-in feedback as a failed workspace check and updates only the matching saved credential. The copy is reposted without a reply action. No other destination is tried.
 7. An interruption after posting may have begun, an unreadable response, or an error that can follow partial success is **Outcome unknown**. Nothing is retried.
 
-Network work runs off the main thread, with a 5-second connect timeout and 10-second read timeout. The broadcast is not held open; the bound notification listener keeps the process running. Reply text lives only in memory. Source removal or replacement while waiting for a token or workspace check prevents the post. Sign-in scopes stay unchanged.
+Network work runs off the main thread, with a 5-second connect timeout and 10-second read timeout. The broadcast is not held open; the bound notification listener keeps the process running. Reply text lives only in memory. Source removal or replacement while waiting for a token or workspace check prevents the post.
 
 ## Car reply flow
 

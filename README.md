@@ -72,6 +72,7 @@ switch choice.
 
 - Slack sign-in is optional. Without it, Flack makes no network requests, and the Slack app does the sending.
 - If you sign in, Flack talks only to Slack, over HTTPS. Its Slack token is encrypted with an Android Keystore key and is never logged or shown. Sign out deletes it and asks Slack to end the sign-in. See [Slack sign-in](docs/SLACK_SIGN_IN.md).
+- New sign-ins request only `chat:write` to post replies as you. Earlier authorizations can retain unused search and user-directory permissions. Updating Flack does not remove those grants; see [Slack app setup](docs/SLACK_APP_SETUP.md#update-an-existing-slack-app).
 - Message text stays in memory and is never saved, backed up or logged.
 - Flack asks for two permissions: posting notifications, and internet for Slack sign-in. CI fails any build that asks for more.
 

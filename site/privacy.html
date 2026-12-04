@@ -61,7 +61,8 @@
 
       <h2>What Flack sends</h2>
       <p>Without Slack sign-in, nothing. Flack makes no network requests. When you confirm a reply, Flack passes your words to the Slack app on your phone, and Slack sends it the same way it sends any reply.</p>
-      <p>Slack sign-in is optional. If you sign in, Flack connects only to Slack, over HTTPS. It verifies the conversation and workspace before offering a reply to the main view of an eligible one-to-one DM. It checks the workspace again before posting as you. Slack also grants permission to search messages and read names. Flack uses neither permission.</p>
+      <p>Slack sign-in is optional. If you sign in, Flack connects only to Slack, over HTTPS. It verifies the conversation and workspace before offering a reply to the main view of an eligible one-to-one DM. It checks the workspace again before posting as you. Current builds request only permission to post replies as you (<code>chat:write</code>).</p>
+      <p>Older authorizations can retain permission to search messages and read names. Flack uses neither permission. Updating Flack or signing in again does not remove earlier permissions. The <a href="https://github.com/jamditis/flack/blob/main/docs/SLACK_APP_SETUP.md#update-an-existing-slack-app">Slack app setup guide</a> explains how to remove an older authorization before granting access again.</p>
 
       <h2>Accounts, tracking and ads</h2>
       <p>Flack has no account of its own, no analytics, no crash reporting and no ads. If you sign in to Slack, Flack keeps one Slack token per workspace, with the workspace name and your Slack name, encrypted with an Android Keystore key. It is never logged, backed up or shown. Sign out deletes it and asks Slack to end the sign-in.</p>
