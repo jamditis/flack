@@ -62,6 +62,7 @@ class GroupSummaryContractTest {
         key: String, summary: Boolean, conversationId: String? = "D0PAPER001",
         group: String? = "invented-slack-group", text: String = "Paper boats at noon",
         messaging: Boolean = true, reply: Boolean = true, withReplyPair: Boolean = false,
+        title: String? = null,
     ): StatusBarNotification {
         val builder = NotificationCompat.Builder(app, "slack").setSmallIcon(android.R.drawable.sym_def_app_icon)
             .setGroup(group).setGroupSummary(summary).setShortcutId(conversationId).setCategory(Notification.CATEGORY_MESSAGE)
@@ -69,7 +70,7 @@ class GroupSummaryContractTest {
             val groupConversation = conversationId?.startsWith("D") == false
             builder.setStyle(NotificationCompat.MessagingStyle(Person.Builder().setName("Me").build())
                 .setGroupConversation(groupConversation)
-                .setConversationTitle(if (groupConversation) "#paper-kites" else null)
+                .setConversationTitle(title ?: if (groupConversation) "#paper-kites" else null)
                 .addMessage(text, 1_000L, Person.Builder().setName("Riley Example").setKey("U0PAPER001").build()))
         } else builder.setContentTitle("Paper room").setContentText(text)
         if (reply) {
@@ -316,6 +317,24 @@ class GroupSummaryContractTest {
         BridgeState.setEnabled(app, true)
         post(source("child", false))
         assertEquals(0, manager.size())
+    }
+
+    @Test fun aBaselineSummaryMetadataUpdateDoesNotReplayThroughItsChild() {
+        val before = BridgeState.forwarded
+        BridgeState.setEnabled(app, false)
+        post(source("paused-summary", true))
+        BridgeState.setEnabled(app, true)
+        post(source("paused-summary", true, title = "Paper room"))
+        post(source("child", false, title = "Paper room"))
+        assertEquals(0, manager.size())
+        assertEquals(before, BridgeState.forwarded)
+        assertNull(binding("paused-summary"))
+        assertNull(binding("child"))
+
+        post(source("child", false, title = "Paper room", text = "A new paper boat"))
+        assertEquals(1, manager.size())
+        assertEquals(before + 1, BridgeState.forwarded)
+        assertNotNull(binding("child"))
     }
 
     @Test fun anEmptyChildCannotWithdrawAReadableSummary() {

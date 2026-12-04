@@ -263,6 +263,52 @@ class SessionRegistryTest {
         assertTrue(reg.observe("dm-riley", "f2", FakeAction("op"), "reply_text", false) is Observation.Publish)
     }
 
+    @Test fun metadataUpdatesKeepTheNewestBaselineMessageUnpublished() {
+        val reg = registry()
+        reg.recordBaseline("dm-riley", "original", FakeAction("old-op"))
+        val updatedAction = FakeAction("new-op")
+        assertTrue(reg.observe("dm-riley", "updated-metadata", updatedAction, "new_reply_text", false,
+            sameNewestMessage = true) is Observation.Baseline)
+        // The baseline adopts the updated snapshot, including its action record.
+        assertTrue(reg.observe("dm-riley", "updated-metadata", updatedAction, "new_reply_text", false) is Observation.Baseline)
+        assertEquals(0, reg.bindingCount())
+
+        val incoming = reg.observe("dm-riley", "new-message", updatedAction, "new_reply_text", false) as Observation.Publish
+        assertTrue(incoming.alert)
+        assertEquals(updatedAction, (reg.consume(incoming.binding.token, "On my way") as ConsumeResult.Dispatch).binding.action)
+    }
+
+    @Test fun metadataUpdatesAfterWithdrawalDoNotRestoreAReplyToken() {
+        val reg = registry()
+        val old = reg.publish("dm-riley", "original").binding
+        reg.withdrawAll()
+        assertTrue(reg.observe("dm-riley", "updated-title", FakeAction("dm-riley"), "reply_text", false,
+            sameNewestMessage = true) is Observation.Baseline)
+        assertEquals(0, reg.bindingCount())
+        assertEquals(ConsumeRejection.UNKNOWN_OR_EXPIRED, (reg.consume(old.token, "Old reply") as ConsumeResult.Rejected).reason)
+
+        reg.remove("dm-riley")
+        // A removed baseline must not suppress a later notification using the same key.
+        assertTrue(reg.observe("dm-riley", "updated-title", FakeAction("dm-riley"), "reply_text", false,
+            sameNewestMessage = true) is Observation.Publish)
+    }
+
+    @Test fun aBaselineActionUpdateStillDisablesAConflictingLiveReply() {
+        val reg = registry()
+        reg.recordBaseline("old-dm", "old-message", FakeAction("old-op"))
+        val active = reg.publish("new-dm", "new-message", target = "shared-op").binding
+        val baseline = reg.observe("old-dm", "updated-action", FakeAction("shared-op"), "reply_text", false,
+            sameNewestMessage = true) as Observation.Baseline
+        val disabled = baseline.replyDisabled.single()
+        assertEquals(active.notificationKey, disabled.notificationKey)
+        assertEquals(ConsumeRejection.UNKNOWN_OR_EXPIRED, (reg.consume(active.token, "Held reply") as ConsumeResult.Rejected).reason)
+        assertEquals(ConsumeRejection.NO_REPLY_ACTION, (reg.consume(disabled.token, "New reply") as ConsumeResult.Rejected).reason)
+        assertEquals(1, reg.bindingCount())
+
+        val incoming = reg.observe("old-dm", "another-message", FakeAction("shared-op"), "reply_text", false) as Observation.Publish
+        assertNull(incoming.binding.action)
+    }
+
     @Test fun ownReplyEchoUpdatesSilently() {
         val reg = registry()
         reg.publish("dm-riley", "f1")
