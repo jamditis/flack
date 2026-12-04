@@ -1,8 +1,10 @@
 # Feasibility and acceptance tests
 
-These tests determine whether to build the companion and what it may claim to support. They have not been run. All car interactions happen while parked; long-duration checks can use a bench setup.
+These tests determine what the companion may claim to support. The device test record contains the completed observations; the remaining cases need recorded results. All car interactions happen while parked; long-duration checks can use a bench setup.
 
 Record results in DEVICE_TEST_RECORD.md. Use invented test content and a consenting test participant. Do not publish actual work conversations or diagnostic dumps.
+
+Use the [parked review checklist](REVIEW_VALIDATION.md) for the next run covering routing, cancellation, failure feedback, account recovery and baseline notifications. It complements the full matrix below and does not mark any case as passed.
 
 For a `MULTIPLE_REPLY_ACTIONS` result, copy the test report from the phone. It
 includes the last 20 multi-action cases: static action labels, semantic
