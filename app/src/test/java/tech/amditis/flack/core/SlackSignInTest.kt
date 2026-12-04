@@ -20,11 +20,13 @@ class SlackSignInTest {
         assertTrue(verifier.all { it.isLetterOrDigit() || it == '-' || it == '_' })
     }
 
-    @Test fun authorizeUrlAsksForUserScopesOnlyWithS256() {
+    @Test fun authorizeUrlRequestsOnlyChatWriteAsAUserScopeWithS256() {
         val url = SlackOAuth.authorizeUrl("111.222", "abc", "xyz")
         assertTrue(url.startsWith("https://slack.com/oauth/v2/authorize?"))
         assertTrue(url.contains("&scope=&"))
-        assertTrue(url.contains("user_scope=chat%3Awrite%2Csearch%3Aread%2Cusers%3Aread&"))
+        assertTrue(url.contains("user_scope=chat%3Awrite&"))
+        assertFalse(url.contains("search%3Aread"))
+        assertFalse(url.contains("users%3Aread"))
         assertTrue(url.contains("redirect_uri=tech.amditis.flack%3A%2F%2Foauth"))
         assertTrue(url.contains("code_challenge=xyz&code_challenge_method=S256"))
         assertFalse(url.contains("client_secret"))

@@ -47,15 +47,20 @@ class SlackAccountsTest {
     private val file by lazy { folder.root.resolve("slack-accounts.bin") }
     private val accounts by lazy { SlackAccounts(AccountStore(file, sealer), transport, "111.222") { now } }
 
-    private fun grant(team: String, access: String, refresh: String, scope: String = "chat:write,search:read,users:read") = JSONObject(
+    private fun grant(team: String, access: String, refresh: String, scope: String = "chat:write") = JSONObject(
         """{"ok":true,"team":{"id":"$team","name":"Paper $team"},"authed_user":{"id":"U0INVENTED1","scope":"$scope",
         "access_token":"$access","refresh_token":"$refresh","expires_in":43200,"token_type":"user"}}""",
     )
 
-    private fun signIn(team: String = "T0INVENTED1", access: String = "xoxe.xoxp-access-1", refresh: String = "xoxe-1-refresh-1") {
+    private fun signIn(
+        team: String = "T0INVENTED1",
+        access: String = "xoxe.xoxp-access-1",
+        refresh: String = "xoxe-1-refresh-1",
+        scope: String = "chat:write",
+    ) {
         respond = {
             when (it.method) {
-                "oauth.v2.access" -> grant(team, access, refresh)
+                "oauth.v2.access" -> grant(team, access, refresh, scope)
                 "auth.test" -> JSONObject("""{"ok":true,"user":"riley"}""")
                 "auth.revoke" -> JSONObject("""{"ok":true,"revoked":true}""")
                 else -> error(it.method)
@@ -78,10 +83,24 @@ class SlackAccountsTest {
         assertFalse(String(file.readBytes(), Charsets.ISO_8859_1).contains("access-1"))
     }
 
-    @Test fun missingScopeIsRefusedRevokedAndNotSaved() {
+    @Test fun chatWriteAloneIsAcceptedAndKeptForReplies() {
+        signIn(scope = "chat:write")
+        assertEquals("xoxe.xoxp-access-1", accounts.accessToken("T0INVENTED1"))
+        assertFalse(accounts.workspaces().single().needsSignIn)
+        assertTrue(calls.none { it.method == "auth.revoke" })
+    }
+
+    @Test fun anExistingBroaderGrantIsStillAccepted() {
+        signIn(scope = "chat:write,search:read,users:read")
+        assertEquals("xoxe.xoxp-access-1", accounts.accessToken("T0INVENTED1"))
+        assertFalse(accounts.workspaces().single().needsSignIn)
+        assertTrue(calls.none { it.method == "auth.revoke" })
+    }
+
+    @Test fun aGrantWithoutChatWriteIsRefusedRevokedAndNotSaved() {
         respond = {
             when (it.method) {
-                "oauth.v2.access" -> grant("T0INVENTED1", "xoxe.xoxp-partial", "r", scope = "chat:write")
+                "oauth.v2.access" -> grant("T0INVENTED1", "xoxe.xoxp-partial", "r", scope = "search:read,users:read")
                 "auth.revoke" -> JSONObject("""{"ok":true,"revoked":true}""")
                 else -> error(it.method)
             }
