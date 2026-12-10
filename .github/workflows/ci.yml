@@ -15,7 +15,59 @@ permissions:
   contents: read
 
 jobs:
+  affected:
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Count paths in the exact diff
+        id: paths
+        if: steps.checkout.outcome == 'success'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          if changed=$(git diff --name-only --no-renames -z "$BASE_SHA" "$GITHUB_SHA" -- | python3 -c '
+          import sys
+
+          # The path action logs matched filenames.
+          paths = sys.stdin.buffer.read()
+          if b"\r" in paths or b"\n" in paths:
+              raise SystemExit(1)
+          print(paths.count(b"\0"))
+          ') && [[ "$changed" -gt 0 ]]; then
+            printf 'count=%s\n' "$changed" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Select affected tests
+        id: changes
+        if: steps.paths.outputs.count != ''
+        continue-on-error: true
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          token: ''
+          filters: |
+            docs: '{docs/**/*.md,README.md,CHANGELOG.md}'
+      - name: Confirm a docs-only diff
+        id: scope
+        if: steps.changes.outcome == 'success' && steps.changes.outputs.docs == 'true'
+        env:
+          CHANGED_COUNT: ${{ steps.paths.outputs.count }}
+          DOCS_COUNT: ${{ steps.changes.outputs.docs_count }}
+        shell: bash
+        run: |
+          if [[ "$CHANGED_COUNT" -eq "$DOCS_COUNT" ]]; then
+            printf 'docs_only=true\n' >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: affected
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -25,18 +77,24 @@ jobs:
       - name: No keys, local config, captures or tokens in the repository
         run: bash scripts/check-forbidden-files.sh
       - name: Shell scripts pass shellcheck
+        if: needs.affected.outputs.docs_only != 'true'
         run: shellcheck scripts/*.sh
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: needs.affected.outputs.docs_only != 'true'
         with:
           distribution: temurin
           java-version: "21"
       # Also validates the Gradle wrapper jar against Gradle's published checksums.
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        if: needs.affected.outputs.docs_only != 'true'
       - name: Unit tests, lint and debug APK
+        if: needs.affected.outputs.docs_only != 'true'
         run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
       - name: APK asks only for allowed permissions
+        if: needs.affected.outputs.docs_only != 'true'
         run: bash scripts/check-apk-permissions.sh app/build/outputs/apk/debug/app-debug.apk
       - name: Upload debug APK
+        if: needs.affected.outputs.docs_only != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flack-debug-apk
@@ -48,6 +106,8 @@ jobs:
   # image: DMs, groups, channels and threads get copies; safe replies dispatch
   # once, and ambiguous copies explain the failed reply. See scripts/emulator-e2e.sh.
   emulator:
+    needs: affected
+    if: ${{ !cancelled() && needs.affected.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -75,15 +135,21 @@ jobs:
           disable-animations: true
           script: bash scripts/emulator-e2e.sh
 
-  # The one required status check. It passes only when every job above passed.
+  # The required status includes the repository guard on every PR.
   ci:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [build, emulator]
+    needs: [affected, build, emulator]
     if: ${{ always() }}
     steps:
       - name: Require every job
         env:
           BUILD_RESULT: ${{ needs.build.result }}
           EMULATOR_RESULT: ${{ needs.emulator.result }}
-        run: test "$BUILD_RESULT" = success && test "$EMULATOR_RESULT" = success
+          DOCS_ONLY: ${{ needs.affected.outputs.docs_only }}
+        run: |
+          test "$BUILD_RESULT" = success
+          if [[ "$EMULATOR_RESULT" == skipped && "$DOCS_ONLY" == true ]]; then
+            exit 0
+          fi
+          test "$EMULATOR_RESULT" = success
