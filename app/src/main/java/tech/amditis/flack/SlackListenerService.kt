@@ -24,6 +24,7 @@ import tech.amditis.flack.core.CapabilityCheck
 import tech.amditis.flack.core.Observation
 import tech.amditis.flack.core.ProbeContext
 import tech.amditis.flack.core.Conversation
+import tech.amditis.flack.core.ConversationIdShape
 import tech.amditis.flack.core.FilterRow
 import tech.amditis.flack.core.Message
 import tech.amditis.flack.core.NotificationFeatures
@@ -96,8 +97,8 @@ class SlackListenerService : NotificationListenerService() {
      * Live notifications that show [source]'s exact message and may share its reply
      * action: its group summary, or the child a summary represents (0.3.8 report, #73).
      * The display match in [coversSummary] lets missing IDs pass, so this also needs
-     * positive evidence of one destination: the same conversation title and type, and
-     * the same set of actions. Without it, a shared action stays a clash.
+     * positive evidence of one destination: the same conversation and type, and the
+     * same set of actions. Without it, a shared action stays a clash.
      */
     private fun sameMessageKeys(key: String, source: Source): Set<String> = sources.filter { (otherKey, other) ->
         otherKey != key && sameDestination(source, other) &&
@@ -107,9 +108,45 @@ class SlackListenerService : NotificationListenerService() {
     private fun sameDestination(a: Source, b: Source): Boolean {
         val first = a.identity ?: return false
         val second = b.identity ?: return false
-        return !first.title.isNullOrBlank() && first.title == second.title &&
+        return sameConversation(first, second) &&
             first.isGroup != null && first.isGroup == second.isGroup &&
             a.actions.isNotEmpty() && a.actions.toSet() == b.actions.toSet()
+    }
+
+    /**
+     * A titled conversation is named by its title. A one-to-one DM has no title
+     * (0.3.11 report, #95). A sender's name or key does not name the destination or
+     * the receiving account, so both copies must carry the same DM-shaped conversation ID.
+     */
+    private fun sameConversation(a: ParsedNotification.MessageIdentity, b: ParsedNotification.MessageIdentity): Boolean = when {
+        !a.title.isNullOrBlank() -> a.title == b.title
+        a.isGroup == false -> b.title.isNullOrBlank() && a.conversationId == b.conversationId &&
+            NotificationFilter.conversationIdShape(a.conversationId) == ConversationIdShape.DM
+        else -> false
+    }
+
+    /**
+     * Content-free evidence for #95: a titleless one-to-one DM summary and the child it
+     * shows share a reply action, but not the same DM-shaped conversation ID. Shapes only.
+     */
+    private fun recordRefusedDmSummaries(key: String, source: Source) {
+        sources.forEach { (otherKey, other) ->
+            if (otherKey == key) return@forEach
+            val (child, summary) = when {
+                source.summary && coversSummary(other, source) -> other to source
+                other.summary && coversSummary(source, other) -> source to other
+                else -> return@forEach
+            }
+            val childMessage = child.identity ?: return@forEach
+            val summaryMessage = summary.identity ?: return@forEach
+            if (childMessage.title.isNullOrBlank() && summaryMessage.title.isNullOrBlank() &&
+                childMessage.isGroup == false && summaryMessage.isGroup == false &&
+                child.actions.any { it in summary.actions } && !sameConversation(childMessage, summaryMessage)
+            ) {
+                BridgeState.countRefusedDmSummary(NotificationFilter.conversationIdShape(summaryMessage.conversationId),
+                    NotificationFilter.conversationIdShape(childMessage.conversationId))
+            }
+        }
     }
 
     private fun sameNewestIncoming(previous: Source?, current: Source): Boolean {
@@ -185,6 +222,7 @@ class SlackListenerService : NotificationListenerService() {
         CarNotificationPublisher.cancel(this, BridgeState.registry.clear())
         sources.clear()
         seenMessages.clear()
+        BridgeState.forgetShown()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
@@ -195,6 +233,7 @@ class SlackListenerService : NotificationListenerService() {
         val structureChanged = previousSource != null && (previousSource.group != source.group ||
             previousSource.summary != source.summary || previousSource.messaging != source.messaging)
         val sameNewestMessage = sameNewestIncoming(previousSource, source)
+        recordRefusedDmSummaries(sbn.key, source)
         val message = groupMessage(source, parsed)
         val previousKey = message?.let { seenMessages[it] }?.takeIf { it != sbn.key }
         val replacesKey = if (source.summary || source.group == null) null else sources.entries.firstOrNull { (key, summary) ->
@@ -283,12 +322,13 @@ class SlackListenerService : NotificationListenerService() {
     fun onCarConnectionChanged(connected: Boolean) {
         BridgeState.carConnected = connected
         if (connected) BridgeState.updateHealth.refresh(this)
-        if (!connected || !BridgeState.shouldForward(this)) CarNotificationPublisher.cancel(this, BridgeState.registry.withdrawAll())
+        if (!connected || !BridgeState.shouldForward(this)) BridgeState.withdrawCopies(this)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         if (!isOwnProfileSource(sbn)) return
         sources.remove(sbn.key)
+        BridgeState.forgetShown(sbn.key)
         BridgeState.registry.remove(sbn.key)?.let { CarNotificationPublisher.cancel(this, listOf(it)) }
     }
 
@@ -409,7 +449,10 @@ class SlackListenerService : NotificationListenerService() {
         binding: Binding<PendingIntent>, conversation: Conversation, alert: Boolean, replyProblem: RejectReason? = null,
         placement: ReplyPlacement = ReplyPlacement.UNSTATED,
     ): Boolean {
-        val posted = CarNotificationPublisher.post(this, binding, CarCopyContent(conversation, replyProblem, placement), alert)
+        val messages = BridgeState.unshownMessages(binding.notificationKey, binding.carNotificationId, conversation.messages)
+        val posted = CarNotificationPublisher.post(this, binding,
+            CarCopyContent(conversation.copy(messages = messages), replyProblem, placement), alert)
+        if (posted) BridgeState.rememberShown(binding.notificationKey, binding.carNotificationId, messages)
         if (posted && alert) BridgeState.countForwarded()
         return posted
     }

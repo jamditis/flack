@@ -5,6 +5,9 @@ import android.content.Context
 import androidx.core.content.edit
 import tech.amditis.flack.core.ApiReadOnlyReason
 import tech.amditis.flack.core.ConsumeRejection
+import tech.amditis.flack.core.ConversationIdShape
+import tech.amditis.flack.core.DEFAULT_MAX_BINDINGS
+import tech.amditis.flack.core.Message
 import tech.amditis.flack.core.RejectReason
 import tech.amditis.flack.core.ReplyActionDiagnostics
 import tech.amditis.flack.core.ReplyRule
@@ -64,9 +67,15 @@ object BridgeState {
 
     // The conversation each car copy shows, so it can be reposted after a reply. Memory only.
     private val copies = HashMap<Int, CarCopyContent>()
+    // Per Slack key: each message given to the car and the car entry that first showed it.
+    // Slack keeps earlier lines in its notification; a new car entry must not read them again (#95).
+    // Memory only; cleared with the source, on withdrawal and when the listener disconnects.
+    private val shownInCar = LinkedHashMap<String, LinkedHashMap<Message, Int>>()
 
     private val rejections = EnumMap<RejectReason, Int>(RejectReason::class.java)
     private val readOnlyReasons = EnumMap<RejectReason, Int>(RejectReason::class.java)
+    // Shape pairs only (at most 25): what a refused titleless DM summary match carried (#95).
+    private val refusedDmSummaries = java.util.TreeMap<String, Int>()
     private val replyRules = EnumMap<ReplyRule, Int>(ReplyRule::class.java)
     private val replyRejections = EnumMap<ConsumeRejection, Int>(ConsumeRejection::class.java)
     private val apiReadOnlyReasons = EnumMap<ApiReadOnlyReason, Int>(ApiReadOnlyReason::class.java)
@@ -107,7 +116,7 @@ object BridgeState {
     fun setEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean(KEY_ENABLED, enabled) }
         if (!enabled) {
-            CarNotificationPublisher.cancel(context, registry.withdrawAll())
+            withdrawCopies(context)
             CarNotificationPublisher.dismissReplyStatus(context)
         }
     }
@@ -118,7 +127,7 @@ object BridgeState {
 
     fun setCarOnly(context: Context, carOnly: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean(KEY_CAR_ONLY, carOnly) }
-        if (!shouldForward(context)) CarNotificationPublisher.cancel(context, registry.withdrawAll())
+        if (!shouldForward(context)) withdrawCopies(context)
     }
 
     /** Phone quieting can also suppress car alerts; prefer the field-tested alerting mode. */
@@ -129,7 +138,7 @@ object BridgeState {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean(KEY_HIDE_COPIES, hide) }
         // Switching channels withdraws old copies and tokens. Receive a new Slack
         // message to test the new mode; never restore a spent reply capability.
-        CarNotificationPublisher.cancel(context, registry.withdrawAll())
+        withdrawCopies(context)
     }
 
     @Synchronized fun recordCopy(token: String, channel: String) {
@@ -228,8 +237,40 @@ object BridgeState {
     @Synchronized fun forgetCopyContent(carId: Int) { copies.remove(carId) }
     @Synchronized fun copyContent(carId: Int): CarCopyContent? = copies[carId]
 
+    /** Withdraws every car copy and its token, and forgets what the car was shown. */
+    fun withdrawCopies(context: Context) {
+        CarNotificationPublisher.cancel(context, registry.withdrawAll())
+        forgetShown()
+    }
+
+    /** [messages] less those an earlier car entry showed for [key]; never empty while [messages] has one. */
+    @Synchronized fun unshownMessages(key: String, carId: Int, messages: List<Message>): List<Message> {
+        val shown = shownInCar[key]
+        // A quiet update of the same entry keeps what that entry already showed.
+        return messages.filter { shown?.get(it).let { first -> first == null || first == carId } }
+            .ifEmpty { messages.takeLast(1) }
+    }
+
+    @Synchronized fun rememberShown(key: String, carId: Int, messages: List<Message>) {
+        val shown = shownInCar.remove(key) ?: LinkedHashMap()
+        shownInCar[key] = shown
+        messages.forEach { shown.putIfAbsent(it, carId) }
+        while (shown.size > DEFAULT_MAX_BINDINGS) shown.remove(shown.keys.first())
+        if (shownInCar.size > DEFAULT_MAX_BINDINGS) shownInCar.remove(shownInCar.keys.first())
+    }
+
+    /** Forgets [key]'s record, or every record when [key] is null. */
+    @Synchronized fun forgetShown(key: String? = null) {
+        if (key == null) shownInCar.clear() else shownInCar.remove(key)
+    }
+
     @Synchronized fun countForwarded() { forwarded++ }
     @Synchronized fun countAmbiguous() { ambiguous++ }
+
+    @Synchronized fun countRefusedDmSummary(summary: ConversationIdShape, child: ConversationIdShape) {
+        val shapes = "summary=${summary.name}; child=${child.name}"
+        refusedDmSummaries[shapes] = (refusedDmSummaries[shapes] ?: 0) + 1
+    }
     @Synchronized fun countAcknowledged() { acknowledged++ }
     @Synchronized fun recordHandoff(status: HandoffStatus, slackCode: String? = null) {
         lastHandoff = status
@@ -247,6 +288,11 @@ object BridgeState {
             appendLine()
             appendLine("Slack notifications read-only (reply not offered):")
             readOnlyReasons.forEach { (reason, count) -> appendLine("  ${reason.name}: $count") }
+        }
+        if (refusedDmSummaries.isNotEmpty()) {
+            appendLine()
+            appendLine("DM summaries sharing a reply action without the same DM ID, by conversation ID shape:")
+            refusedDmSummaries.forEach { (shapes, count) -> appendLine("  $shapes: $count") }
         }
         if (replyRules.isNotEmpty()) {
             appendLine()

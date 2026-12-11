@@ -151,7 +151,8 @@ class ReportedSlackCarTest {
         assertEquals("Thread response", RemoteInput.getResultsFromIntent(sent)!!.getCharSequence("thread_text").toString())
     }
 
-    @Test fun laterMessagesUnderTheSameSlackKeyPostFreshEntriesWhileTheirSummariesDeduplicate() {
+    /** Slack's notification keeps earlier lines; the car reads only what it has not read (0.3.11 report, #95). */
+    @Test fun laterMessagesUnderTheSameSlackKeyPostFreshEntriesWithOnlyTheNewMessage() {
         val before = BridgeState.forwarded
         val messages = listOf("First test message", "Second test message", "Third test message")
         val postedIds = messages.mapIndexed { index, text ->
@@ -165,12 +166,14 @@ class ReportedSlackCarTest {
             val copy = nm.activeNotifications.single()
             assertEquals(0, copy.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE)
             val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(copy.notification)!!
-            assertEquals(messages.take(index), style.messages.dropLast(1).map { it.text.toString() })
-            assertTrue(style.messages.last().text.toString().startsWith(text))
+            assertTrue(style.messages.single().text.toString().startsWith(text))
             carReply(copy.notification)
             listener.onNotificationPosted(SyntheticSlack.statusBar(summary, "channel-summary"))
             listener.onNotificationPosted(child)
-            assertEquals(copy.id, nm.activeNotifications.single().id)
+            val after = nm.activeNotifications.single()
+            assertEquals(copy.id, after.id)
+            val kept = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(after.notification)!!
+            assertTrue(kept.messages.single().text.toString().startsWith(text))
             copy.id
         }
         assertEquals(messages.size, postedIds.toSet().size)
@@ -195,6 +198,36 @@ class ReportedSlackCarTest {
         val sent = slackReplies().single()
         assertEquals("channel-child-thread", sent.getStringExtra("conversation"))
         assertEquals(ambiguousBefore, BridgeState.ambiguous)
+    }
+
+    /** A one-to-one DM has no conversation title (0.3.11 report, #95); its conversation ID names it. */
+    @Test fun aDmSummaryWithTheSameConversationIdMessageAndActionsKeepsTheChildReply() {
+        val ambiguousBefore = BridgeState.ambiguous
+        val child = reportedMessage("dm-child", "D12345678", text = "Synthetic DM shared-action message")
+        listener.onNotificationPosted(child)
+        val summary = Notification.Builder.recoverBuilder(app, child.notification.clone()).setGroupSummary(true).build()
+        listener.onNotificationPosted(SyntheticSlack.statusBar(summary, "dm-summary"))
+        val copy = manager.allNotifications.single()
+        assertEquals(app.getString(R.string.reply_conversation_label), carReply(copy).title.toString())
+        dictate(carReply(copy), "DM shared action response")
+        assertEquals(listOf("dm-child"), slackReplies().map { it.getStringExtra("conversation") })
+        assertEquals(ambiguousBefore, BridgeState.ambiguous)
+    }
+
+    /** A display name or sender key is not a destination: two DMs can share them, the text and the time. */
+    @Test fun aSameMessageDmSummaryWithoutAConversationIdStillDisablesTheSharedReply() {
+        val child = reportedMessage("dm-child", "D12345678", text = "Synthetic DM message")
+        listener.onNotificationPosted(child)
+        listener.onNotificationPosted(summaryOf(child, "dm-summary"))
+        val copy = manager.allNotifications.single()
+        assertEquals(app.getString(R.string.reply_unavailable_label), carReply(copy).title.toString())
+        dictate(carReply(copy), "Do not send")
+        assertTrue(slackReplies().isEmpty())
+        // The next car report shows which ID shape Slack's DM summary carried, never a value.
+        val report = BridgeState.diagnostics()
+        assertTrue(report.contains("summary=MISSING; child=DM: "))
+        assertFalse(report.contains("D12345678"))
+        assertFalse(report.contains("Synthetic DM message"))
     }
 
     @Test fun aSummaryPostedFirstWithTheSameActionsKeepsTheChildReply() {

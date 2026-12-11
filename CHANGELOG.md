@@ -2,6 +2,18 @@
 
 Changes that testers would notice, newest first. Each release on GitHub also lists the merged pull requests.
 
+## Unreleased
+
+- Car replies work in direct messages when Slack also posts a summary of
+  the same message. A direct message has no conversation title, so Flack
+  treated the summary as a second conversation and turned the reply off.
+  Flack now matches the summary to the message when both carry the same
+  conversation ID. Without it, the reply stays off, and the test report
+  counts the kind of ID each copy carried, without the ID itself.
+- The car reads only the new message in a conversation. Before, Slack's
+  notification kept the earlier lines, and the car read them again with
+  each new message.
+
 ## 0.3.11
 
 - Car replies work when Slack offers both **Reply in thread** and **Reply**.
