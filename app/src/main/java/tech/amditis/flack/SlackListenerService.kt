@@ -57,9 +57,6 @@ class SlackListenerService : NotificationListenerService() {
     private val sources = HashMap<String, Source>()
     // Bounded session history also prevents a removed child being replayed as a summary.
     private val seenMessages = LinkedHashMap<GroupMessage, String>()
-    // Per Slack key: each message the car was given, and the car entry that first showed it.
-    // Slack keeps earlier lines in a notification's history; a new car entry must not read them again (#95).
-    private val shownInCar = LinkedHashMap<String, LinkedHashMap<Message, Int>>()
 
     private val packageChanges = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -117,13 +114,14 @@ class SlackListenerService : NotificationListenerService() {
 
     /**
      * A titled conversation is named by its title. A one-to-one DM has no title
-     * (0.3.11 report, #95), so its other person names it: the newest message must
-     * come from the same named sender in both copies.
+     * (0.3.11 report, #95), and a display name never names a destination, so both
+     * copies must carry the same known conversation ID or the same sender key.
      */
     private fun sameConversation(a: ParsedNotification.MessageIdentity, b: ParsedNotification.MessageIdentity): Boolean = when {
         !a.title.isNullOrBlank() -> a.title == b.title
-        a.isGroup == false -> b.title.isNullOrBlank() && !a.message.fromSelf && !b.message.fromSelf &&
-            !a.message.senderName.isNullOrBlank() && a.message.senderName == b.message.senderName
+        a.isGroup == false -> b.title.isNullOrBlank() &&
+            ((a.conversationId != null && a.conversationId == b.conversationId) ||
+                (!a.message.fromSelf && a.senderKey != null && a.senderKey == b.senderKey))
         else -> false
     }
 
@@ -200,7 +198,7 @@ class SlackListenerService : NotificationListenerService() {
         CarNotificationPublisher.cancel(this, BridgeState.registry.clear())
         sources.clear()
         seenMessages.clear()
-        shownInCar.clear()
+        BridgeState.forgetShown()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
@@ -299,12 +297,13 @@ class SlackListenerService : NotificationListenerService() {
     fun onCarConnectionChanged(connected: Boolean) {
         BridgeState.carConnected = connected
         if (connected) BridgeState.updateHealth.refresh(this)
-        if (!connected || !BridgeState.shouldForward(this)) CarNotificationPublisher.cancel(this, BridgeState.registry.withdrawAll())
+        if (!connected || !BridgeState.shouldForward(this)) BridgeState.withdrawCopies(this)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         if (!isOwnProfileSource(sbn)) return
         sources.remove(sbn.key)
+        BridgeState.forgetShown(sbn.key)
         BridgeState.registry.remove(sbn.key)?.let { CarNotificationPublisher.cancel(this, listOf(it)) }
     }
 
@@ -425,24 +424,12 @@ class SlackListenerService : NotificationListenerService() {
         binding: Binding<PendingIntent>, conversation: Conversation, alert: Boolean, replyProblem: RejectReason? = null,
         placement: ReplyPlacement = ReplyPlacement.UNSTATED,
     ): Boolean {
-        val shown = shownInCar[binding.notificationKey]
-        val id = binding.carNotificationId
-        // A quiet update of the same entry keeps what that entry already showed.
-        val fresh = conversation.messages.filter { shown?.get(it).let { first -> first == null || first == id } }
-        val messages = fresh.ifEmpty { conversation.messages.takeLast(1) }
+        val messages = BridgeState.unshownMessages(binding.notificationKey, binding.carNotificationId, conversation.messages)
         val posted = CarNotificationPublisher.post(this, binding,
             CarCopyContent(conversation.copy(messages = messages), replyProblem, placement), alert)
-        if (posted) rememberShown(binding.notificationKey, messages, id)
+        if (posted) BridgeState.rememberShown(binding.notificationKey, binding.carNotificationId, messages)
         if (posted && alert) BridgeState.countForwarded()
         return posted
-    }
-
-    private fun rememberShown(key: String, messages: List<Message>, carNotificationId: Int) {
-        val shown = shownInCar.remove(key) ?: LinkedHashMap()
-        shownInCar[key] = shown
-        messages.forEach { shown.putIfAbsent(it, carNotificationId) }
-        while (shown.size > DEFAULT_MAX_BINDINGS) shown.remove(shown.keys.first())
-        if (shownInCar.size > DEFAULT_MAX_BINDINGS) shownInCar.remove(shownInCar.keys.first())
     }
 
     private fun refreshBindings(bindings: Collection<Binding<android.app.PendingIntent>>) {

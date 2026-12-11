@@ -200,12 +200,13 @@ class ReportedSlackCarTest {
         assertEquals(ambiguousBefore, BridgeState.ambiguous)
     }
 
-    /** A one-to-one DM has no conversation title (0.3.11 report, #95). */
-    @Test fun aDmSummaryWithTheSameMessageAndActionsKeepsTheChildReply() {
+    /** A one-to-one DM has no conversation title (0.3.11 report, #95); its conversation ID names it. */
+    @Test fun aDmSummaryWithTheSameConversationIdMessageAndActionsKeepsTheChildReply() {
         val ambiguousBefore = BridgeState.ambiguous
         val child = reportedMessage("dm-child", "D12345678", text = "Synthetic DM shared-action message")
         listener.onNotificationPosted(child)
-        listener.onNotificationPosted(summaryOf(child, "dm-summary"))
+        val summary = Notification.Builder.recoverBuilder(app, child.notification.clone()).setGroupSummary(true).build()
+        listener.onNotificationPosted(SyntheticSlack.statusBar(summary, "dm-summary"))
         val copy = manager.allNotifications.single()
         assertEquals(app.getString(R.string.reply_conversation_label), carReply(copy).title.toString())
         dictate(carReply(copy), "DM shared action response")
@@ -213,18 +214,12 @@ class ReportedSlackCarTest {
         assertEquals(ambiguousBefore, BridgeState.ambiguous)
     }
 
-    @Test fun aSameMessageDmSummaryFromAnotherSenderStillDisablesTheSharedReply() {
+    /** A matching display name is not a destination: two DMs can share a name, text and time. */
+    @Test fun aSameMessageDmSummaryWithoutAConversationIdOrSenderKeyStillDisablesTheSharedReply() {
         val child = reportedMessage("dm-child", "D12345678", text = "Synthetic DM message")
         listener.onNotificationPosted(child)
-        val other = Notification.Builder.recoverBuilder(app, child.notification.clone()).setGroupSummary(true).setShortcutId(null)
-            .setStyle(Notification.MessagingStyle(android.app.Person.Builder().setName("Me").build())
-                .setGroupConversation(false)
-                .addMessage("Synthetic DM message", 1_000L, android.app.Person.Builder().setName("Sam Example").build()))
-            .build()
-        listener.onNotificationPosted(SyntheticSlack.statusBar(other, "dm-summary"))
-        val copy = manager.allNotifications.single { copy ->
-            NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(copy)?.messages?.last()?.person?.name?.toString() == "Riley Example"
-        }
+        listener.onNotificationPosted(summaryOf(child, "dm-summary"))
+        val copy = manager.allNotifications.single()
         assertEquals(app.getString(R.string.reply_unavailable_label), carReply(copy).title.toString())
         dictate(carReply(copy), "Do not send")
         assertTrue(slackReplies().isEmpty())
