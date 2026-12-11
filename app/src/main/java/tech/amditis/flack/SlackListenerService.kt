@@ -24,6 +24,7 @@ import tech.amditis.flack.core.CapabilityCheck
 import tech.amditis.flack.core.Observation
 import tech.amditis.flack.core.ProbeContext
 import tech.amditis.flack.core.Conversation
+import tech.amditis.flack.core.ConversationIdShape
 import tech.amditis.flack.core.FilterRow
 import tech.amditis.flack.core.Message
 import tech.amditis.flack.core.NotificationFeatures
@@ -115,11 +116,12 @@ class SlackListenerService : NotificationListenerService() {
     /**
      * A titled conversation is named by its title. A one-to-one DM has no title
      * (0.3.11 report, #95). A sender's name or key does not name the destination or
-     * the receiving account, so both copies must carry the same conversation ID.
+     * the receiving account, so both copies must carry the same DM-shaped conversation ID.
      */
     private fun sameConversation(a: ParsedNotification.MessageIdentity, b: ParsedNotification.MessageIdentity): Boolean = when {
         !a.title.isNullOrBlank() -> a.title == b.title
-        a.isGroup == false -> b.title.isNullOrBlank() && a.conversationId != null && a.conversationId == b.conversationId
+        a.isGroup == false -> b.title.isNullOrBlank() && a.conversationId == b.conversationId &&
+            NotificationFilter.conversationIdShape(a.conversationId) == ConversationIdShape.DM
         else -> false
     }
 
