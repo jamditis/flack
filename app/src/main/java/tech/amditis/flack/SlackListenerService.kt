@@ -125,6 +125,30 @@ class SlackListenerService : NotificationListenerService() {
         else -> false
     }
 
+    /**
+     * Content-free evidence for #95: a titleless one-to-one DM summary and the child it
+     * shows share a reply action, but not the same DM-shaped conversation ID. Shapes only.
+     */
+    private fun recordRefusedDmSummaries(key: String, source: Source) {
+        sources.forEach { (otherKey, other) ->
+            if (otherKey == key) return@forEach
+            val (child, summary) = when {
+                source.summary && coversSummary(other, source) -> other to source
+                other.summary && coversSummary(source, other) -> source to other
+                else -> return@forEach
+            }
+            val childMessage = child.identity ?: return@forEach
+            val summaryMessage = summary.identity ?: return@forEach
+            if (childMessage.title.isNullOrBlank() && summaryMessage.title.isNullOrBlank() &&
+                childMessage.isGroup == false && summaryMessage.isGroup == false &&
+                child.actions.any { it in summary.actions } && !sameConversation(childMessage, summaryMessage)
+            ) {
+                BridgeState.countRefusedDmSummary(NotificationFilter.conversationIdShape(summaryMessage.conversationId),
+                    NotificationFilter.conversationIdShape(childMessage.conversationId))
+            }
+        }
+    }
+
     private fun sameNewestIncoming(previous: Source?, current: Source): Boolean {
         val incoming = previous?.latestIncoming ?: return false
         if (incoming != current.latestIncoming) return false
@@ -209,6 +233,7 @@ class SlackListenerService : NotificationListenerService() {
         val structureChanged = previousSource != null && (previousSource.group != source.group ||
             previousSource.summary != source.summary || previousSource.messaging != source.messaging)
         val sameNewestMessage = sameNewestIncoming(previousSource, source)
+        recordRefusedDmSummaries(sbn.key, source)
         val message = groupMessage(source, parsed)
         val previousKey = message?.let { seenMessages[it] }?.takeIf { it != sbn.key }
         val replacesKey = if (source.summary || source.group == null) null else sources.entries.firstOrNull { (key, summary) ->

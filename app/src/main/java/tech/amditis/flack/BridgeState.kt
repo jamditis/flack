@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.core.content.edit
 import tech.amditis.flack.core.ApiReadOnlyReason
 import tech.amditis.flack.core.ConsumeRejection
+import tech.amditis.flack.core.ConversationIdShape
 import tech.amditis.flack.core.DEFAULT_MAX_BINDINGS
 import tech.amditis.flack.core.Message
 import tech.amditis.flack.core.RejectReason
@@ -73,6 +74,8 @@ object BridgeState {
 
     private val rejections = EnumMap<RejectReason, Int>(RejectReason::class.java)
     private val readOnlyReasons = EnumMap<RejectReason, Int>(RejectReason::class.java)
+    // Shape pairs only (at most 25): what a refused titleless DM summary match carried (#95).
+    private val refusedDmSummaries = java.util.TreeMap<String, Int>()
     private val replyRules = EnumMap<ReplyRule, Int>(ReplyRule::class.java)
     private val replyRejections = EnumMap<ConsumeRejection, Int>(ConsumeRejection::class.java)
     private val apiReadOnlyReasons = EnumMap<ApiReadOnlyReason, Int>(ApiReadOnlyReason::class.java)
@@ -263,6 +266,11 @@ object BridgeState {
 
     @Synchronized fun countForwarded() { forwarded++ }
     @Synchronized fun countAmbiguous() { ambiguous++ }
+
+    @Synchronized fun countRefusedDmSummary(summary: ConversationIdShape, child: ConversationIdShape) {
+        val shapes = "summary=${summary.name}; child=${child.name}"
+        refusedDmSummaries[shapes] = (refusedDmSummaries[shapes] ?: 0) + 1
+    }
     @Synchronized fun countAcknowledged() { acknowledged++ }
     @Synchronized fun recordHandoff(status: HandoffStatus, slackCode: String? = null) {
         lastHandoff = status
@@ -280,6 +288,11 @@ object BridgeState {
             appendLine()
             appendLine("Slack notifications read-only (reply not offered):")
             readOnlyReasons.forEach { (reason, count) -> appendLine("  ${reason.name}: $count") }
+        }
+        if (refusedDmSummaries.isNotEmpty()) {
+            appendLine()
+            appendLine("DM summaries sharing a reply action without the same DM ID, by conversation ID shape:")
+            refusedDmSummaries.forEach { (shapes, count) -> appendLine("  $shapes: $count") }
         }
         if (replyRules.isNotEmpty()) {
             appendLine()

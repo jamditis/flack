@@ -223,6 +223,11 @@ class ReportedSlackCarTest {
         assertEquals(app.getString(R.string.reply_unavailable_label), carReply(copy).title.toString())
         dictate(carReply(copy), "Do not send")
         assertTrue(slackReplies().isEmpty())
+        // The next car report shows which ID shape Slack's DM summary carried, never a value.
+        val report = BridgeState.diagnostics()
+        assertTrue(report.contains("summary=MISSING; child=DM: "))
+        assertFalse(report.contains("D12345678"))
+        assertFalse(report.contains("Synthetic DM message"))
     }
 
     @Test fun aSummaryPostedFirstWithTheSameActionsKeepsTheChildReply() {
