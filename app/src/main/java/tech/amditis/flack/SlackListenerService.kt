@@ -57,6 +57,9 @@ class SlackListenerService : NotificationListenerService() {
     private val sources = HashMap<String, Source>()
     // Bounded session history also prevents a removed child being replayed as a summary.
     private val seenMessages = LinkedHashMap<GroupMessage, String>()
+    // Per Slack key: each message the car was given, and the car entry that first showed it.
+    // Slack keeps earlier lines in a notification's history; a new car entry must not read them again (#95).
+    private val shownInCar = LinkedHashMap<String, LinkedHashMap<Message, Int>>()
 
     private val packageChanges = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -96,8 +99,8 @@ class SlackListenerService : NotificationListenerService() {
      * Live notifications that show [source]'s exact message and may share its reply
      * action: its group summary, or the child a summary represents (0.3.8 report, #73).
      * The display match in [coversSummary] lets missing IDs pass, so this also needs
-     * positive evidence of one destination: the same conversation title and type, and
-     * the same set of actions. Without it, a shared action stays a clash.
+     * positive evidence of one destination: the same conversation and type, and the
+     * same set of actions. Without it, a shared action stays a clash.
      */
     private fun sameMessageKeys(key: String, source: Source): Set<String> = sources.filter { (otherKey, other) ->
         otherKey != key && sameDestination(source, other) &&
@@ -107,9 +110,21 @@ class SlackListenerService : NotificationListenerService() {
     private fun sameDestination(a: Source, b: Source): Boolean {
         val first = a.identity ?: return false
         val second = b.identity ?: return false
-        return !first.title.isNullOrBlank() && first.title == second.title &&
+        return sameConversation(first, second) &&
             first.isGroup != null && first.isGroup == second.isGroup &&
             a.actions.isNotEmpty() && a.actions.toSet() == b.actions.toSet()
+    }
+
+    /**
+     * A titled conversation is named by its title. A one-to-one DM has no title
+     * (0.3.11 report, #95), so its other person names it: the newest message must
+     * come from the same named sender in both copies.
+     */
+    private fun sameConversation(a: ParsedNotification.MessageIdentity, b: ParsedNotification.MessageIdentity): Boolean = when {
+        !a.title.isNullOrBlank() -> a.title == b.title
+        a.isGroup == false -> b.title.isNullOrBlank() && !a.message.fromSelf && !b.message.fromSelf &&
+            !a.message.senderName.isNullOrBlank() && a.message.senderName == b.message.senderName
+        else -> false
     }
 
     private fun sameNewestIncoming(previous: Source?, current: Source): Boolean {
@@ -185,6 +200,7 @@ class SlackListenerService : NotificationListenerService() {
         CarNotificationPublisher.cancel(this, BridgeState.registry.clear())
         sources.clear()
         seenMessages.clear()
+        shownInCar.clear()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
@@ -409,9 +425,24 @@ class SlackListenerService : NotificationListenerService() {
         binding: Binding<PendingIntent>, conversation: Conversation, alert: Boolean, replyProblem: RejectReason? = null,
         placement: ReplyPlacement = ReplyPlacement.UNSTATED,
     ): Boolean {
-        val posted = CarNotificationPublisher.post(this, binding, CarCopyContent(conversation, replyProblem, placement), alert)
+        val shown = shownInCar[binding.notificationKey]
+        val id = binding.carNotificationId
+        // A quiet update of the same entry keeps what that entry already showed.
+        val fresh = conversation.messages.filter { shown?.get(it).let { first -> first == null || first == id } }
+        val messages = fresh.ifEmpty { conversation.messages.takeLast(1) }
+        val posted = CarNotificationPublisher.post(this, binding,
+            CarCopyContent(conversation.copy(messages = messages), replyProblem, placement), alert)
+        if (posted) rememberShown(binding.notificationKey, messages, id)
         if (posted && alert) BridgeState.countForwarded()
         return posted
+    }
+
+    private fun rememberShown(key: String, messages: List<Message>, carNotificationId: Int) {
+        val shown = shownInCar.remove(key) ?: LinkedHashMap()
+        shownInCar[key] = shown
+        messages.forEach { shown.putIfAbsent(it, carNotificationId) }
+        while (shown.size > DEFAULT_MAX_BINDINGS) shown.remove(shown.keys.first())
+        if (shownInCar.size > DEFAULT_MAX_BINDINGS) shownInCar.remove(shownInCar.keys.first())
     }
 
     private fun refreshBindings(bindings: Collection<Binding<android.app.PendingIntent>>) {
