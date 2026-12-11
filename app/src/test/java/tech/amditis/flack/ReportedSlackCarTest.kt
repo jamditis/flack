@@ -214,8 +214,8 @@ class ReportedSlackCarTest {
         assertEquals(ambiguousBefore, BridgeState.ambiguous)
     }
 
-    /** A matching display name is not a destination: two DMs can share a name, text and time. */
-    @Test fun aSameMessageDmSummaryWithoutAConversationIdOrSenderKeyStillDisablesTheSharedReply() {
+    /** A display name or sender key is not a destination: two DMs can share them, the text and the time. */
+    @Test fun aSameMessageDmSummaryWithoutAConversationIdStillDisablesTheSharedReply() {
         val child = reportedMessage("dm-child", "D12345678", text = "Synthetic DM message")
         listener.onNotificationPosted(child)
         listener.onNotificationPosted(summaryOf(child, "dm-summary"))

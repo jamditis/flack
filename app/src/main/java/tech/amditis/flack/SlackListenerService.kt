@@ -114,14 +114,12 @@ class SlackListenerService : NotificationListenerService() {
 
     /**
      * A titled conversation is named by its title. A one-to-one DM has no title
-     * (0.3.11 report, #95), and a display name never names a destination, so both
-     * copies must carry the same known conversation ID or the same sender key.
+     * (0.3.11 report, #95). A sender's name or key does not name the destination or
+     * the receiving account, so both copies must carry the same conversation ID.
      */
     private fun sameConversation(a: ParsedNotification.MessageIdentity, b: ParsedNotification.MessageIdentity): Boolean = when {
         !a.title.isNullOrBlank() -> a.title == b.title
-        a.isGroup == false -> b.title.isNullOrBlank() &&
-            ((a.conversationId != null && a.conversationId == b.conversationId) ||
-                (!a.message.fromSelf && a.senderKey != null && a.senderKey == b.senderKey))
+        a.isGroup == false -> b.title.isNullOrBlank() && a.conversationId != null && a.conversationId == b.conversationId
         else -> false
     }
 
