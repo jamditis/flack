@@ -646,7 +646,7 @@ class CarPathTest {
         assertTrue(manager.allNotifications.all { it.actions.orEmpty().none { action -> action.remoteInputs?.isNotEmpty() == true } })
         assertTrue(manager.allNotifications.all {
             val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it)!!
-            style.messages.single().text.toString().contains(app.getString(R.string.car_reply_shared_action))
+            style.messages.single().text.toString() == "Lunch at noon?"
         })
         assertEquals(before + 2, reasonCount("SHARED_REPLY_ACTION"))
         fire(held, "Cannot route this")
@@ -724,7 +724,7 @@ class CarPathTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertNotNull(replyAction())
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(carCopy())!!
-        assertTrue(style.messages.single().text.toString().contains(app.getString(R.string.car_reply_main_dm)))
+        assertEquals("Lunch at noon?", style.messages.single().text.toString())
         assertTrue(TestReport.build(app).contains("Reply offered through the Slack API: ${before + 1}"))
         val binding = BridgeState.registry.findBinding { it.notificationKey == sbn.key }!!
         assertTrue(BridgeState.registry.consume(binding.token, "Invented response") is ConsumeResult.Dispatch)
@@ -796,7 +796,7 @@ class CarPathTest {
         assertTrue(carCopy().actions.orEmpty().none { it.remoteInputs?.isNotEmpty() == true })
         assertTrue(carCopy().flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(carCopy())!!
-        assertTrue(style.messages.single().text.toString().contains(app.getString(R.string.car_reply_route_unknown)))
+        assertEquals("Lunch at noon?", style.messages.single().text.toString())
         assertTrue(TestReport.build(app).contains("WORKSPACE_UNCONFIRMED:"))
     }
 

@@ -111,17 +111,12 @@ class ReportedSlackCarTest {
                 assertEquals(NotificationManager.IMPORTANCE_HIGH, nm.getNotificationChannel(copy.channelId).importance)
                 val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(copy)!!
                 val dm = shortcut.startsWith("D")
-                // The car shows one preview line, so Slack's text must come before Flack's cue (field report, 0.3.8).
-                val shown = style.messages.single().text.toString()
-                assertTrue(shown.startsWith(text))
+                // The car reads Slack's message only, with no Flack notice after it (Joe's car test, Dec. 14, 2026).
+                assertEquals(text, style.messages.single().text.toString())
                 val reply = carReply(copy)
                 if (dm) {
-                    val cue = app.getString(R.string.car_reply_conversation)
-                    assertEquals(app.getString(R.string.car_message_with_flack_notice, text, cue), shown)
                     assertEquals(app.getString(R.string.reply_conversation_label), reply.title.toString())
                 } else {
-                    val cue = app.getString(R.string.car_reply_thread)
-                    assertEquals(app.getString(R.string.car_message_with_flack_notice, text, cue), shown)
                     assertEquals("Paper room · thread", style.conversationTitle.toString())
                     assertEquals(app.getString(R.string.reply_thread_label), reply.title.toString())
                 }
