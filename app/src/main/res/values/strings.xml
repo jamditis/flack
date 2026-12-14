@@ -15,7 +15,7 @@
     <string name="quiet_channel_name">Quiet Slack copies for the car</string>
     <string name="quiet_channel_description">Silent copies for Android Auto. They stay in the phone shade next to Slack\'s own notification.</string>
     <string name="hide_phone_copies">Silence Flack copies on the phone</string>
-    <string name="hide_phone_copies_body">Turns off Flack\'s sound, vibration and pop-ups on the phone. It does not hide anything. Android Auto reads Flack\'s phone copy, so the shade shows it next to Slack\'s own notification. If the car misses alerts, turn this off and try a new Slack message. Changing this clears current copies.</string>
+    <string name="hide_phone_copies_body">Turns off Flack\'s sound, vibration and pop-ups on the phone, and its phone copy has no reply button. The copy stays in the shade next to Slack\'s own notification, because Android Auto reads the phone copy. If the car misses alerts, turn this off and try a new Slack message. Changing this clears current copies.</string>
     <string name="reply_conversation_label">Reply to conversation</string>
     <string name="reply_thread_label">Reply in thread</string>
     <string name="car_reply_status_title">Slack reply status</string>

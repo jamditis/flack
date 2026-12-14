@@ -61,7 +61,7 @@ set to notify you about mentions or All new messages.
 
 The status screen's **Silence Flack copies on the phone** switch is off by default
 so the car can alert. Turning it on silences phone sound, vibration and pop-ups
-and keeps Flack's reply button off the phone copy. It hides nothing. Android
+and keeps Flack's reply button off the phone copy. The copy itself stays. Android
 Auto reads the posted phone notification, so the shade shows Flack's copy next
 to Slack's own notification, and the copy can have a status bar icon. Both modes use high-importance channels. If the car misses quiet copies
 or alerts, turn the switch off and receive a new Slack message. Changing the
