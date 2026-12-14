@@ -30,6 +30,11 @@ Changes that testers would notice, newest first. Each release on GitHub also lis
   it, such as where a reply would go or why replies were off. When Flack
   cannot verify where a reply would go, a reply still gets the message
   that Flack did not send it, and nothing reaches Slack.
+- The phone switch is now called **Silence Flack copies on the phone**, and
+  its text says what it does. It turns off Flack's sound, vibration and
+  pop-ups, but the phone shade still shows Flack's copy next to Slack's own
+  notification. Android Auto reads the phone copy, and it showed no copies
+  from a minimum-importance channel (#40).
 
 ## 0.3.11
 

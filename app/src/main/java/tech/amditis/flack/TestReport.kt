@@ -34,7 +34,7 @@ object TestReport {
             appendLine("Android Auto Unknown sources check: ${autoSetup.label}")
             appendLine("Forwarding: ${yesNo(BridgeState.isEnabled(context))}")
             appendLine("Only while Android Auto is connected: ${yesNo(BridgeState.isCarOnly(context))}")
-            appendLine("Quiet Flack copies on the phone: ${yesNo(BridgeState.hidesPhoneCopies(context))}")
+            appendLine("Silence Flack copies on the phone: ${yesNo(BridgeState.hidesPhoneCopies(context))}")
             appendLine("Listener connected: ${yesNo(BridgeState.listenerConnected)}")
             appendLine("Android Auto connected: ${yesNo(BridgeState.carConnected)}")
             appendLine()

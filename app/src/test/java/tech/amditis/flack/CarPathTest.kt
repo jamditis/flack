@@ -439,7 +439,7 @@ class CarPathTest {
         assertEquals(NotificationManager.IMPORTANCE_HIGH, channel.importance)
         assertEquals(0, carCopy().flags and Notification.FLAG_ONLY_ALERT_ONCE)
         assertEquals(Notification.GROUP_ALERT_ALL, carCopy().groupAlertBehavior)
-        assertTrue(TestReport.build(app).contains("Quiet Flack copies on the phone: no"))
+        assertTrue(TestReport.build(app).contains("Silence Flack copies on the phone: no"))
         assertTrue(TestReport.build(app).contains("channel=car_messages"))
         assertTrue(TestReport.build(app).contains("Android Auto display: Not reported by the host"))
         val read = NotificationCompat.getInvisibleActions(carCopy()).single()
