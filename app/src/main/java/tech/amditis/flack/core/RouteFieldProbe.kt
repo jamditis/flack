@@ -36,8 +36,9 @@ data class ProbeContext(
  * within one conversation and differ between conversations, and whether a
  * timestamp equals this message's time or an earlier message's time (a thread
  * parent). It never exports a value, title, name or message text, so the report
- * stays safe to paste into a public issue. Extras key names come only from fixed
- * lists (see [knownKeyName]). Known thread-marker keys are also shown by presence.
+ * stays safe to paste into a public issue. An extras key name is shown only when
+ * its value holds an ID or timestamp shape, and then only as [keyNameShape].
+ * Known thread-marker keys are also shown by presence.
  */
 class RouteFieldProbe {
     /**
@@ -57,7 +58,7 @@ class RouteFieldProbe {
 
     /**
      * [matchKey] is hashed for extras, whose key names can hold anything. [name] is
-     * the key only when it is on the fixed list in [knownKeyName].
+     * the key as [keyNameShape] shows it.
      */
     private class Field(val label: String, val matchKey: String, val shape: Shape?, val name: String? = null)
 
@@ -92,7 +93,7 @@ class RouteFieldProbe {
             add(Field("senderUri", "senderUri", shape(fields.senderUri)))
             fields.extras.take(MAX_EXTRAS).forEach { (key, value) ->
                 val hashed = hash("extra|$key")
-                add(Field(keyLabel(hashed), hashed, shape(value), knownKeyName(key)))
+                add(Field(keyLabel(hashed), hashed, shape(value), keyNameShape(key)))
             }
         }
         // A titled conversation is one conversation. A one-to-one DM without a title
@@ -130,7 +131,7 @@ class RouteFieldProbe {
         val head = buildString {
             appendLine("Route field probe (last $MAX_CASES Slack notifications, shapes and yes/no relations only):")
             appendLine("Shapes: channel (C, G, D), workspace (T, E) and user (U, W) IDs, and message timestamps.")
-            appendLine("Field key names require a listed ID/timestamp shape and a fixed known key. threadMarkerKeys lists fixed known thread keys by presence alone.")
+            appendLine("Field key names require a listed ID/timestamp shape; words outside a fixed list of generic code words show as *. threadMarkerKeys lists fixed known thread keys by presence alone.")
             appendLine("Groups use the conversation title and sender name shown, which can repeat across workspaces or people; use distinct test names.")
             appendLine("Relations compare hashed values in memory only. No values are kept in this report.")
             appendLine("Field summary (${cases.size} cases; yes and no count the cases where a relation was checked):")
@@ -228,7 +229,7 @@ class RouteFieldProbe {
         fun relation(name: String, yes: Boolean, suffix: String = "") { parts += Part("$name=${yesNo(yes)}$suffix", name, yes) }
         if (shape.prefixes.isNotEmpty()) parts += Part("ID prefixes: ${shape.prefixes}")
         val hasShape = shape.channels.isNotEmpty() || shape.workspaces.isNotEmpty() || shape.users.isNotEmpty() || shape.times.isNotEmpty()
-        if (field.label.startsWith("extra key") && hasShape) parts += Part("key name=${field.name ?: "not on the list"}")
+        if (field.label.startsWith("extra key") && hasShape) parts += Part("key name=${field.name ?: "withheld"}")
         // Compares this field's IDs with the same field in other cases. [group] is
         // null when either case's grouping is unknown; those cases are skipped.
         // [outside] is off where different groups can share an ID, as conversations share a workspace.
@@ -307,21 +308,6 @@ class RouteFieldProbe {
                 times = TIMESTAMP.findAll(value).mapNotNull { timestampMillis(it.value) }.toList(),
             )
         }
-        /**
-         * Exact spellings of common ID key names. A guess list, not Slack's
-         * documented keys: Slack does not document its extras. A key is shown only
-         * when it equals an entry, alone or after Slack's own package prefix, so the
-         * report holds only fixed strings and a mapping can use the key as shown.
-         */
-        private val KNOWN_KEYS = listOf(
-            "team", "team_id", "teamId", "workspace", "workspace_id", "workspaceId",
-            "enterprise_id", "enterpriseId", "org_id", "orgId",
-            "channel", "channel_id", "channelId", "conversation_id", "conversationId", "dm_id", "dmId",
-            "user", "user_id", "userId", "sender_id", "senderId", "author_id", "authorId",
-            "ts", "message_ts", "messageTs", "msg_ts", "msgTs", "thread_ts", "threadTs",
-            "parent_ts", "parentTs", "root_ts", "rootTs", "thread_id", "threadId",
-            "message_id", "messageId", "msg_id", "msgId",
-        ).toSet()
         private val KNOWN_PREFIXES = listOf("", "$SLACK_PACKAGE.", "$SLACK_PACKAGE.extra.", "slack.", "slack_")
         private val THREAD_TIMESTAMPS = setOf("thread_ts", "threadTs", "parent_ts", "parentTs", "root_ts", "rootTs")
             .flatMap { key -> KNOWN_PREFIXES.map { prefix -> "$prefix$key" } }.toSet()
@@ -359,9 +345,31 @@ class RouteFieldProbe {
             key in THREAD_TIMESTAMPS && value != null && TIMESTAMP.matches(value) &&
                 timestampMillis(value)?.let { it > 0 && it < messageMillis } == true
 
-        /** The key itself when it is a [KNOWN_KEYS] entry, alone or after a [KNOWN_PREFIXES] entry. */
-        private fun knownKeyName(key: String): String? =
-            key.takeIf { KNOWN_PREFIXES.any { prefix -> key.startsWith(prefix) && key.removePrefix(prefix) in KNOWN_KEYS } }
+        /**
+         * The key with each word outside [KEY_WORDS] replaced by `*`, such as
+         * `com.Slack.extra.*_id`. Words are split at `.`, `_`, `-`, case changes
+         * and digits, so a person's name or an ID never reaches the report. Any
+         * other character, or a key over [MAX_KEY_NAME] characters, withholds
+         * the whole name. Slack does not document its extras.
+         */
+        private fun keyNameShape(key: String): String? {
+            if (key.length > MAX_KEY_NAME || !KEY_CHARS.matches(key)) return null
+            return KEY_WORD.replace(key) { if (it.value.lowercase() in KEY_WORDS) it.value else "*" }
+        }
+
+        private const val MAX_KEY_NAME = 80
+        private val KEY_CHARS = Regex("[A-Za-z0-9._-]+")
+        private val KEY_WORD = Regex("[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+
+        /** Generic words in app code that name a kind of value. No word here is a person's name. */
+        private val KEY_WORDS = setOf(
+            "com", "slack", "android", "extra", "extras", "key", "notification", "notif", "push", "payload", "data", "meta",
+            "channel", "conversation", "conv", "convo", "chat", "room", "dm", "im", "mpim", "group", "team", "workspace",
+            "enterprise", "org", "user", "sender", "author", "recipient", "member", "message", "msg", "thread", "parent",
+            "root", "reply", "ts", "id", "ids", "type", "kind", "uri", "url", "link", "ref", "target", "destination", "dest",
+            "source", "route", "shortcut", "deeplink", "intent", "action", "client", "app", "item", "info", "raw", "encoded",
+            "original", "latest", "last", "unread", "read", "summary", "child", "string", "value", "list", "tag", "locus",
+        )
 
         private fun yesNo(value: Boolean) = if (value) "yes" else "no"
         private fun near(a: Long, b: Long) = abs(a - b) <= TIME_TOLERANCE_MILLIS
