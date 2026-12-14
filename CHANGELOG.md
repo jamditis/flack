@@ -10,6 +10,8 @@ Changes that testers would notice, newest first. Each release on GitHub also lis
   Flack now matches the summary to the message when both carry the same
   conversation ID. Without it, the reply stays off, and the test report
   counts the kind of ID each copy carried, without the ID itself.
+  Slack's summary has no shortcut ID, so Flack also takes the conversation
+  ID from the one DM-shaped value in the summary's extras (#95).
 - The car reads only the new message in a conversation. Before, Slack's
   notification kept the earlier lines, and the car read them again with
   each new message.

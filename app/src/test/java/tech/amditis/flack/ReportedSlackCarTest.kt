@@ -239,6 +239,34 @@ class ReportedSlackCarTest {
         assertFalse(report.contains("Synthetic DM message"))
     }
 
+    /** Slack's DM summary has no shortcut ID (0.3.12 report, #95); an exact extras value may carry the DM ID. */
+    private fun dmSummaryWithExtrasId(child: StatusBarNotification, dmId: String) = SyntheticSlack.statusBar(
+        Notification.Builder.recoverBuilder(app, child.notification.clone()).setGroupSummary(true).setShortcutId(null)
+            .addExtras(android.os.Bundle().apply { putString("synthetic.extra.channel", dmId) }).build(), "dm-summary")
+
+    @Test fun aDmSummaryWithTheChildsIdInAnExtraKeepsTheChildReply() {
+        val ambiguousBefore = BridgeState.ambiguous
+        val child = reportedMessage("dm-child", "D12345678", text = "Synthetic DM extras message")
+        listener.onNotificationPosted(child)
+        listener.onNotificationPosted(dmSummaryWithExtrasId(child, "D12345678"))
+        val copy = manager.allNotifications.single()
+        assertEquals(app.getString(R.string.reply_conversation_label), carReply(copy).title.toString())
+        dictate(carReply(copy), "DM extras response")
+        assertEquals(listOf("dm-child"), slackReplies().map { it.getStringExtra("conversation") })
+        assertEquals(ambiguousBefore, BridgeState.ambiguous)
+    }
+
+    @Test fun aDmSummaryWithAnotherIdInAnExtraStillDisablesTheSharedReply() {
+        val child = reportedMessage("dm-child", "D12345678", text = "Synthetic DM other-extras message")
+        listener.onNotificationPosted(child)
+        listener.onNotificationPosted(dmSummaryWithExtrasId(child, "D87654321"))
+        manager.allNotifications.forEach { copy ->
+            assertEquals(app.getString(R.string.reply_unavailable_label), carReply(copy).title.toString())
+            dictate(carReply(copy), "Do not send")
+        }
+        assertTrue(slackReplies().isEmpty())
+    }
+
     @Test fun aSummaryPostedFirstWithTheSameActionsKeepsTheChildReply() {
         val child = reportedMessage("channel-child", text = "Synthetic summary-first message")
         listener.onNotificationPosted(summaryOf(child))
