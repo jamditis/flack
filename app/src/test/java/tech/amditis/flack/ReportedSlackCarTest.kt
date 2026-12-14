@@ -340,7 +340,7 @@ class ReportedSlackCarTest {
      */
     @Test fun theDriveReportsLowercaseThreadTimestampRoutesADmThreadAndLeavesOtherRoutesAlone() {
         fun drive(key: String, channel: String, threadTs: String?): StatusBarNotification =
-            reportedMessage(key, channel, timestampStartMillis = 1_700_000_100_000L).also { source ->
+            reportedMessage(key, channel, text = "Synthetic message $key", timestampStartMillis = 1_700_000_100_000L).also { source ->
                 source.notification.extras.putString("com.slack.channel_id", channel)
                 source.notification.extras.putString("com.slack.team_id", "T12345678")
                 source.notification.extras.putString("com.slack.notification_id", "N12345678")
@@ -357,7 +357,7 @@ class ReportedSlackCarTest {
             val key = expected.removeSuffix("-thread")
             val source = drive(key, channel, if (thread) "1700000000.000100" else null)
             listener.onNotificationPosted(source)
-            val reply = carReply(manager.allNotifications.single())
+            val reply = carReply(manager.allNotifications.singleOrNull() ?: error("No car copy for $key"))
             val threadAction = expected.endsWith("-thread")
             assertEquals(key, app.getString(if (threadAction) R.string.reply_thread_label else R.string.reply_conversation_label),
                 reply.title.toString())
