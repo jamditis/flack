@@ -22,7 +22,7 @@ applicable, confirmation, cancel and one dispatch to the same destination as the
 phone notification's inline reply. Repeat for DMs, group DMs and threads.
 Joe accepted this original-action routing on November 12, 2026 (#23).
 
-Test with Quiet Flack copies on the phone off first, the default. Receive two new
+Test with Silence Flack copies on the phone off first, the default. Receive two new
 messages in the same conversation and verify that each alerts in the car. Then
 turn the switch on and receive two more messages. Both modes use high-importance
 channels. Quiet mode suppresses phone sound, vibration, pop-ups and the phone
