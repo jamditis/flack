@@ -39,7 +39,10 @@ One exception: Slack gives a summary the same actions as the child that shows
 the same message (the November 24, 0.3.8 SM-S928U report, #73). A summary and
 child may share actions, in either order, only when they match by these rules
 and also have the same conversation title, the same group flag and the same
-set of actions. Missing IDs do not count as a match for this exception. Any
+set of actions. A one-to-one DM has no title, so both copies need the same
+DM-shaped conversation ID: the shortcut ID, or else the one DM-shaped extras
+value (Slack's summaries have no shortcut ID, #95). Missing IDs do not count
+as a match for this exception. Any
 other notification with the same action still disables every reply that uses it.
 Empty, rejected and unrelated children cannot withdraw a readable summary.
 Matching summaries are withdrawn after the child is published successfully.

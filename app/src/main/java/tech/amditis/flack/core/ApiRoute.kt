@@ -33,6 +33,13 @@ object ApiRouteResolver {
     /** Exact extra values only: never pick a numbered key or an ID inside another value. */
     fun workspaceIds(fields: RouteFields): Set<String> = fields.extras.map { it.second }.filter(WORKSPACE_ID::matches).toSet()
 
+    /**
+     * The DM ID a notification carries outside its shortcut: the one exact extras value
+     * with a DM shape. Slack's summaries carry no shortcut ID (0.3.12 report, #95). None
+     * or several give null. For matching copies only; [resolve] routes by shortcut ID.
+     */
+    fun extrasDmId(fields: RouteFields): String? = fields.extras.map { it.second }.filter(DM_ID::matches).toSet().singleOrNull()
+
     /** Runs off the main thread. [confirm] checks auth.test with that workspace's token. */
     fun resolve(
         conversation: Conversation,

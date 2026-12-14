@@ -38,7 +38,8 @@ class ParsedNotification(
     val newestMessageIdentity: MessageIdentity?
         get() = facts.conversation?.let { conversation ->
             conversation.messages.lastOrNull()?.let {
-                MessageIdentity(routeFields.shortcutId, ApiRouteResolver.workspaceIds(routeFields), conversation.title,
+                MessageIdentity(routeFields.shortcutId ?: ApiRouteResolver.extrasDmId(routeFields),
+                    ApiRouteResolver.workspaceIds(routeFields), conversation.title,
                     conversation.isGroup, routeFields.senderKey, it)
             }
         }

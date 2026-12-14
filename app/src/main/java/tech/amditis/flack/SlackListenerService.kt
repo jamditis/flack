@@ -117,6 +117,7 @@ class SlackListenerService : NotificationListenerService() {
      * A titled conversation is named by its title. A one-to-one DM has no title
      * (0.3.11 report, #95). A sender's name or key does not name the destination or
      * the receiving account, so both copies must carry the same DM-shaped conversation ID.
+     * A summary without a shortcut ID may carry it as an extras value (#95).
      */
     private fun sameConversation(a: ParsedNotification.MessageIdentity, b: ParsedNotification.MessageIdentity): Boolean = when {
         !a.title.isNullOrBlank() -> a.title == b.title
