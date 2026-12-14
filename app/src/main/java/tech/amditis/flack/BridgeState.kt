@@ -71,6 +71,8 @@ object BridgeState {
     // Slack keeps earlier lines in its notification; a new car entry must not read them again (#95).
     // Memory only; cleared with the source, on withdrawal and when the listener disconnects.
     private val shownInCar = LinkedHashMap<String, LinkedHashMap<Message, Int>>()
+    // Slack keys whose record was cleared, so the report can tell a cleared record from a new key.
+    private val clearedShown = LinkedHashSet<String>()
 
     private val rejections = EnumMap<RejectReason, Int>(RejectReason::class.java)
     private val readOnlyReasons = EnumMap<RejectReason, Int>(RejectReason::class.java)
@@ -83,7 +85,7 @@ object BridgeState {
     private val filterCases = ArrayDeque<String>()
     val replyActionDiagnostics = ReplyActionDiagnostics()
     val routeFieldProbe = RouteFieldProbe()
-    private data class CopyRecord(val id: Int, val channel: String, var opened: Boolean = false)
+    private data class CopyRecord(val id: Int, val channel: String, var opened: Boolean = false, var readout: CopyReadout? = null)
     private val copyRecords = LinkedHashMap<String, CopyRecord>()
     private var nextCopyRecord = 1
     private val postOutcomes = ArrayDeque<CopyPostAttempt>()
@@ -161,7 +163,9 @@ object BridgeState {
         }
         appendLine("Recent copies (last 20):")
         copyRecords.values.forEach {
-            appendLine("  Copy ${it.id}: channel=${it.channel}; opened in Android Auto=${it.opened}")
+            val readout = it.readout?.let { r -> "messages=${r.shown}; left out as already shown=${r.leftOut}; record before=${r.record}" }
+                ?: "messages=not recorded"
+            appendLine("  Copy ${it.id}: channel=${it.channel}; opened in Android Auto=${it.opened}; $readout")
         }
         appendLine("Android Auto display: Not reported by the host. Opened confirms its mark-as-read action only.")
     }
@@ -243,6 +247,18 @@ object BridgeState {
         forgetShown()
     }
 
+    /** What [key]'s record held before a car post: messages kept, a cleared record, or none yet. */
+    @Synchronized fun shownRecord(key: String): ShownRecord = when (key) {
+        in shownInCar -> ShownRecord.KEPT
+        in clearedShown -> ShownRecord.CLEARED
+        else -> ShownRecord.NONE
+    }
+
+    /** Counts for the report's copy line, from the first post of [token]'s car entry. No text or IDs. */
+    @Synchronized fun recordReadout(token: String, readout: CopyReadout) {
+        copyRecords[token]?.let { if (it.readout == null) it.readout = readout }
+    }
+
     /** [messages] less those an earlier car entry showed for [key]; never empty while [messages] has one. */
     @Synchronized fun unshownMessages(key: String, carId: Int, messages: List<Message>): List<Message> {
         val shown = shownInCar[key]
@@ -256,12 +272,19 @@ object BridgeState {
         shownInCar[key] = shown
         messages.forEach { shown.putIfAbsent(it, carId) }
         while (shown.size > DEFAULT_MAX_BINDINGS) shown.remove(shown.keys.first())
-        if (shownInCar.size > DEFAULT_MAX_BINDINGS) shownInCar.remove(shownInCar.keys.first())
+        if (shownInCar.size > DEFAULT_MAX_BINDINGS) markCleared(shownInCar.keys.first().also { shownInCar.remove(it) })
     }
 
     /** Forgets [key]'s record, or every record when [key] is null. */
     @Synchronized fun forgetShown(key: String? = null) {
-        if (key == null) shownInCar.clear() else shownInCar.remove(key)
+        val forgotten = if (key == null) shownInCar.keys.toList() else listOfNotNull(key.takeIf { it in shownInCar })
+        forgotten.forEach { markCleared(it); shownInCar.remove(it) }
+    }
+
+    private fun markCleared(key: String) {
+        clearedShown.remove(key)
+        clearedShown.add(key)
+        if (clearedShown.size > DEFAULT_MAX_BINDINGS) clearedShown.remove(clearedShown.first())
     }
 
     @Synchronized fun countForwarded() { forwarded++ }
@@ -316,3 +339,9 @@ object BridgeState {
         }
     }
 }
+
+/** What the shown-message record held for a Slack key before a car post (#95). */
+enum class ShownRecord { NONE, KEPT, CLEARED }
+
+/** Message counts of one car entry: shown, and left out because an earlier entry showed them. */
+data class CopyReadout(val shown: Int, val leftOut: Int, val record: ShownRecord)
