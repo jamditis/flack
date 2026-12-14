@@ -192,6 +192,19 @@ class RouteFieldProbeTest {
         assertFalse(report.contains("1700000000.123456"))
     }
 
+    /** Key names from the Dec. 14, 2026 drive report: Slack writes "com.slack.", not its package name "com.Slack". */
+    @Test fun threadKeysMatchWithoutRegardToCase() {
+        listOf("com.slack.thread_ts", "com.Slack.thread_ts", "COM.SLACK.THREAD_TS", "com.slack.extra.threadTs").forEach {
+            assertTrue(it, RouteFieldProbe.isThreadMarkerKey(it))
+            assertTrue(it, RouteFieldProbe.precedesMessageAsThreadTimestamp(it, "1700000000.000100", 1_700_000_100_000L))
+        }
+        listOf("com.slack.channel_id", "com.slack.team_id", "com.slack.notification_id").forEach {
+            assertFalse(it, RouteFieldProbe.isThreadMarkerKey(it))
+        }
+        assertEquals("com.slack.thread_ts (earlier than message by over 2s)",
+            RouteFieldProbe.threadEvidence(listOf("com.slack.thread_ts" to "1700000000.000100"), 1_700_000_100_000L))
+    }
+
     @Test fun threadEvidenceNamesFixedKeysAndTimeRelationsOnly() {
         val message = 1_700_000_100_000L
         assertEquals("none", RouteFieldProbe.threadEvidence(listOf("com.Slack.channel_id" to "C12345678"), message))
