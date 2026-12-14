@@ -145,10 +145,11 @@ object BridgeState {
         withdrawCopies(context)
     }
 
-    @Synchronized fun recordCopy(token: String, channel: String) {
+    /** A repost with a new token, as when replies are turned off, keeps its car entry's first readout. */
+    @Synchronized fun recordCopy(token: String, channel: String, carId: Int) {
         if (token in copyRecords) return
         if (copyRecords.size == 20) copyRecords.remove(copyRecords.keys.first())
-        copyRecords[token] = CopyRecord(nextCopyRecord++, channel)
+        copyRecords[token] = CopyRecord(nextCopyRecord++, channel, readout = entryReadouts[carId])
     }
 
     @Synchronized fun acknowledgeCopy(token: String) {
@@ -165,11 +166,9 @@ object BridgeState {
         }
         appendLine("Recent copies (last 20):")
         copyRecords.values.forEach {
-            val readout = it.readout?.let { r ->
-                "messages=${r.shown}; over the ${CarNotificationPublisher.MAX_MESSAGES}-message limit=${r.overLimit}; " +
-                    "left out as already shown=${r.leftOut}; record before=${r.record}; car entry=${r.carId}"
-            }
-                ?: "messages=not recorded"
+            // Kept short: the probe and action sections share the report limit.
+            val readout = it.readout?.let { r -> "entry ${r.carId}: shown ${r.shown}, over limit ${r.overLimit}, left out ${r.leftOut}, record ${r.record}" }
+                ?: "entry not recorded"
             appendLine("  Copy ${it.id}: channel=${it.channel}; opened in Android Auto=${it.opened}; $readout")
         }
         appendLine("Android Auto display: Not reported by the host. Opened confirms its mark-as-read action only.")

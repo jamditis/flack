@@ -185,11 +185,11 @@ class ReportedSlackCarTest {
         val copies = TestReport.build(app).substringAfter("Recent copies (last 20):").lines().filter { it.trimStart().startsWith("Copy ") }
         assertEquals(
             listOf(
-                "messages=1; over the 10-message limit=0; left out as already shown=1; record before=KEPT",
-                "messages=1; over the 10-message limit=0; left out as already shown=2; record before=KEPT",
-                "messages=4; over the 10-message limit=0; left out as already shown=0; record before=CLEARED",
+                "shown 1, over limit 0, left out 1, record KEPT",
+                "shown 1, over limit 0, left out 2, record KEPT",
+                "shown 4, over limit 0, left out 0, record CLEARED",
             ),
-            copies.takeLast(3).map { it.substringAfter("opened in Android Auto=").substringAfter("; ").substringBefore("; car entry=") },
+            copies.takeLast(3).map { it.substringAfter(": shown ").let { counts -> "shown $counts" } },
         )
         listOf("Riley", "test message").forEach { assertFalse(it, copies.joinToString().contains(it)) }
     }
