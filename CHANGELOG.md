@@ -26,6 +26,10 @@ Changes that testers would notice, newest first. Each release on GitHub also lis
   Flack's record of shown messages was `KEPT`, `CLEARED` or `NONE` before
   the entry. Counts only, with no text or IDs, so a parked test can show
   whether the car reads only new messages (#95).
+- The car reads only the Slack message. Before, Flack added a notice after
+  it, such as where a reply would go or why replies were off. When Flack
+  cannot verify where a reply would go, a reply still gets the message
+  that Flack did not send it, and nothing reaches Slack.
 
 ## 0.3.11
 

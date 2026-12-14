@@ -369,7 +369,7 @@ class SlackListenerService : NotificationListenerService() {
                     allowApiLookup -> null
                     else -> readOnly?.reason
                 }
-                val posted = publish(result.binding, conversation, result.alert, replyProblem, capability?.rule?.placement ?: ReplyPlacement.UNSTATED)
+                val posted = publish(result.binding, conversation, result.alert, capability?.rule?.placement ?: ReplyPlacement.UNSTATED)
                 CarNotificationPublisher.cancel(this, result.evicted)
                 val updateAttempt = if (sbn.packageName == SLACK_PACKAGE) {
                     val replyOffered = result.binding.canReply.takeUnless { allowApiLookup }
@@ -432,7 +432,7 @@ class SlackListenerService : NotificationListenerService() {
                 is ApiRoute.ReadOnly -> {
                     BridgeState.countReadOnly(readOnly.reason)
                     BridgeState.countApiReadOnly(route.reason)
-                    publish(pending.binding, conversation, alert = false, replyProblem = readOnly.reason)
+                    publish(pending.binding, conversation, alert = false)
                     BridgeState.updateHealth.recordApiReply(this, updateAttempt, offered = false)
                 }
             }
@@ -446,13 +446,13 @@ class SlackListenerService : NotificationListenerService() {
     }
 
     private fun publish(
-        binding: Binding<PendingIntent>, conversation: Conversation, alert: Boolean, replyProblem: RejectReason? = null,
+        binding: Binding<PendingIntent>, conversation: Conversation, alert: Boolean,
         placement: ReplyPlacement = ReplyPlacement.UNSTATED,
     ): Boolean {
         val record = BridgeState.shownRecord(binding.notificationKey)
         val messages = BridgeState.unshownMessages(binding.notificationKey, binding.carNotificationId, conversation.messages)
         val posted = CarNotificationPublisher.post(this, binding,
-            CarCopyContent(conversation.copy(messages = messages), replyProblem, placement), alert)
+            CarCopyContent(conversation.copy(messages = messages), placement), alert)
         if (posted) {
             val shown = minOf(messages.size, CarNotificationPublisher.MAX_MESSAGES)
             BridgeState.recordReadout(binding.token, CopyReadout(binding.carNotificationId, shown, messages.size - shown,
@@ -468,7 +468,7 @@ class SlackListenerService : NotificationListenerService() {
             if (BridgeState.registry.isCurrent(binding)) {
                 BridgeState.copyContent(binding.carNotificationId)?.let { copy ->
                     val reason = RejectReason.SHARED_REPLY_ACTION
-                    if (CarNotificationPublisher.post(this, binding, copy.copy(replyProblem = reason), alert = false)) {
+                    if (CarNotificationPublisher.post(this, binding, copy, alert = false)) {
                         BridgeState.countReadOnly(reason)
                     }
                 }

@@ -18,7 +18,6 @@ import androidx.core.content.ContextCompat
 import tech.amditis.flack.core.Binding
 import tech.amditis.flack.core.CapabilityCheck
 import tech.amditis.flack.core.Conversation
-import tech.amditis.flack.core.RejectReason
 import tech.amditis.flack.core.ReplyPlacement
 
 /** Fixed labels only; exception messages can contain private source data. */
@@ -34,7 +33,7 @@ data class CopyPostAttempt(
 )
 
 /** Display context retained only for the lifetime of the Android copy. */
-data class CarCopyContent(val conversation: Conversation, val replyProblem: RejectReason?, val placement: ReplyPlacement)
+data class CarCopyContent(val conversation: Conversation, val placement: ReplyPlacement)
 
 /**
  * Posts the car copy of a Slack conversation as a MessagingStyle notification
@@ -131,32 +130,19 @@ object CarNotificationPublisher {
     ) {
         val manager = NotificationManagerCompat.from(context)
         val quiet = channelId == QUIET_CHANNEL_ID
-        val (conversation, replyProblem, placement) = content
+        val (conversation, placement) = content
         val canDispatch = replyEnabled && binding.canReply
 
         val me = Person.Builder().setName(context.getString(R.string.you)).setKey("self").build()
         val style = NotificationCompat.MessagingStyle(me)
             .setConversationTitle(conversation.title)
             .setGroupConversation(conversation.isGroup == true)
-        val notice = when {
-            replyEnabled && binding.apiRoute != null -> R.string.car_reply_main_dm
-            canDispatch && placement == ReplyPlacement.CONVERSATION -> R.string.car_reply_conversation
-            canDispatch && placement == ReplyPlacement.THREAD -> R.string.car_reply_thread
-            replyProblem == RejectReason.THREAD_ROUTE_UNKNOWN -> R.string.car_reply_thread_unknown
-            replyProblem == RejectReason.SHARED_REPLY_ACTION -> R.string.car_reply_shared_action
-            replyProblem != null -> R.string.car_reply_route_unknown
-            else -> null
-        }
         val messages = conversation.messages.takeLast(MAX_MESSAGES)
-        val latestIncoming = messages.indexOfLast { !it.fromSelf }
-        messages.forEachIndexed { index, message ->
+        messages.forEach { message ->
             // Keys keep senders apart within this one conversation. They are never routing keys.
             val sender = if (message.fromSelf) null else Person.Builder().setName(message.senderName).setKey("sender:${message.senderName}").build()
-            // The host reads MessagingStyle text. Label the cue so it is distinguishable from Slack's message.
-            // The car preview shows one line, so Slack's text always comes first.
-            val text = if (notice == null || index != latestIncoming) message.text
-            else context.getString(R.string.car_message_with_flack_notice, message.text, context.getString(notice))
-            style.addMessage(text, message.timestampMillis, sender)
+            // The host reads MessagingStyle text aloud: Slack's message only. A missing reply action is the refusal signal.
+            style.addMessage(message.text, message.timestampMillis, sender)
         }
         // A local copy of what was handed to Slack, not proof of delivery.
         sentText?.let { style.addMessage(it, System.currentTimeMillis(), null as Person?) }
