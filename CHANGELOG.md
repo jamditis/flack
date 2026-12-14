@@ -18,6 +18,14 @@ Changes that testers would notice, newest first. Each release on GitHub also lis
   generic code words show as `*`, for example `com.Slack.extra.*_id`.
   Before, it named only keys on a fixed list, so the key that carries the
   DM ID on Slack's summary stayed unnamed (#95). Values are never shown.
+- Each line under **Recent copies** in the test report now ends with
+  counts for its car entry, such as `entry 7: shown 1, over limit 0, left
+  out 2, record KEPT`. `shown` is the messages in the entry, `over limit`
+  the messages cut by the car's 10-message limit, and `left out` the
+  messages that an earlier entry already showed. `record` says whether
+  Flack's record of shown messages was `KEPT`, `CLEARED` or `NONE` before
+  the entry. Counts only, with no text or IDs, so a parked test can show
+  whether the car reads only new messages (#95).
 
 ## 0.3.11
 

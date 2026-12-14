@@ -449,10 +449,16 @@ class SlackListenerService : NotificationListenerService() {
         binding: Binding<PendingIntent>, conversation: Conversation, alert: Boolean, replyProblem: RejectReason? = null,
         placement: ReplyPlacement = ReplyPlacement.UNSTATED,
     ): Boolean {
+        val record = BridgeState.shownRecord(binding.notificationKey)
         val messages = BridgeState.unshownMessages(binding.notificationKey, binding.carNotificationId, conversation.messages)
         val posted = CarNotificationPublisher.post(this, binding,
             CarCopyContent(conversation.copy(messages = messages), replyProblem, placement), alert)
-        if (posted) BridgeState.rememberShown(binding.notificationKey, binding.carNotificationId, messages)
+        if (posted) {
+            val shown = minOf(messages.size, CarNotificationPublisher.MAX_MESSAGES)
+            BridgeState.recordReadout(binding.token, CopyReadout(binding.carNotificationId, shown, messages.size - shown,
+                conversation.messages.size - messages.size, record))
+            BridgeState.rememberShown(binding.notificationKey, binding.carNotificationId, messages)
+        }
         if (posted && alert) BridgeState.countForwarded()
         return posted
     }

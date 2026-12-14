@@ -115,7 +115,7 @@ object CarNotificationPublisher {
         BridgeState.recordPost(CopyPostAttempt(outcome, channelId, enabled, importance, groupBlocked, exceptionClass))
         if (outcome != CopyPostOutcome.POSTED) return false
         BridgeState.rememberCopyContent(binding.carNotificationId, content)
-        BridgeState.recordCopy(binding.token, channelId)
+        BridgeState.recordCopy(binding.token, channelId, binding.carNotificationId)
         return true
     }
 
@@ -280,5 +280,5 @@ object CarNotificationPublisher {
             .putExtra(EXTRA_TOKEN, token)
 
     /** Provisional product limit from SPEC.md section 7. */
-    private const val MAX_MESSAGES = 10
+    const val MAX_MESSAGES = 10
 }

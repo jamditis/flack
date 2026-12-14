@@ -178,6 +178,20 @@ class ReportedSlackCarTest {
         }
         assertEquals(messages.size, postedIds.toSet().size)
         assertEquals(before + messages.size, BridgeState.forwarded)
+        // Slack removes its notification: the record is cleared, and the next entry reads every line again.
+        val fourth = reportedMessage("channel-child", text = "Fourth test message", history = messages.map { "Riley Example" to it })
+        listener.onNotificationRemoved(fourth)
+        listener.onNotificationPosted(fourth)
+        val copies = TestReport.build(app).substringAfter("Recent copies (last 20):").lines().filter { it.trimStart().startsWith("Copy ") }
+        assertEquals(
+            listOf(
+                "shown 1, over limit 0, left out 1, record KEPT",
+                "shown 1, over limit 0, left out 2, record KEPT",
+                "shown 4, over limit 0, left out 0, record CLEARED",
+            ),
+            copies.takeLast(3).map { it.substringAfter(": shown ").let { counts -> "shown $counts" } },
+        )
+        listOf("Riley", "test message").forEach { assertFalse(it, copies.joinToString().contains(it)) }
     }
 
     /**
