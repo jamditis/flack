@@ -454,7 +454,9 @@ class SlackListenerService : NotificationListenerService() {
         val posted = CarNotificationPublisher.post(this, binding,
             CarCopyContent(conversation.copy(messages = messages), replyProblem, placement), alert)
         if (posted) {
-            BridgeState.recordReadout(binding.token, CopyReadout(messages.size, conversation.messages.size - messages.size, record))
+            val shown = minOf(messages.size, CarNotificationPublisher.MAX_MESSAGES)
+            BridgeState.recordReadout(binding.token, CopyReadout(binding.carNotificationId, shown, messages.size - shown,
+                conversation.messages.size - messages.size, record))
             BridgeState.rememberShown(binding.notificationKey, binding.carNotificationId, messages)
         }
         if (posted && alert) BridgeState.countForwarded()

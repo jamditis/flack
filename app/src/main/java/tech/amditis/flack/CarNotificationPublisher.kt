@@ -280,5 +280,5 @@ object CarNotificationPublisher {
             .putExtra(EXTRA_TOKEN, token)
 
     /** Provisional product limit from SPEC.md section 7. */
-    private const val MAX_MESSAGES = 10
+    const val MAX_MESSAGES = 10
 }

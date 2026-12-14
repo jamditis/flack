@@ -73,6 +73,8 @@ object BridgeState {
     private val shownInCar = LinkedHashMap<String, LinkedHashMap<Message, Int>>()
     // Slack keys whose record was cleared, so the report can tell a cleared record from a new key.
     private val clearedShown = LinkedHashSet<String>()
+    // First readout of each car entry: a quiet update can replace the token but not the entry's counts.
+    private val entryReadouts = LinkedHashMap<Int, CopyReadout>()
 
     private val rejections = EnumMap<RejectReason, Int>(RejectReason::class.java)
     private val readOnlyReasons = EnumMap<RejectReason, Int>(RejectReason::class.java)
@@ -163,7 +165,10 @@ object BridgeState {
         }
         appendLine("Recent copies (last 20):")
         copyRecords.values.forEach {
-            val readout = it.readout?.let { r -> "messages=${r.shown}; left out as already shown=${r.leftOut}; record before=${r.record}" }
+            val readout = it.readout?.let { r ->
+                "messages=${r.shown}; over the ${CarNotificationPublisher.MAX_MESSAGES}-message limit=${r.overLimit}; " +
+                    "left out as already shown=${r.leftOut}; record before=${r.record}; car entry=${r.carId}"
+            }
                 ?: "messages=not recorded"
             appendLine("  Copy ${it.id}: channel=${it.channel}; opened in Android Auto=${it.opened}; $readout")
         }
@@ -254,9 +259,11 @@ object BridgeState {
         else -> ShownRecord.NONE
     }
 
-    /** Counts for the report's copy line, from the first post of [token]'s car entry. No text or IDs. */
+    /** Counts for the report's copy line, from the first post of its car entry. No text or IDs. */
     @Synchronized fun recordReadout(token: String, readout: CopyReadout) {
-        copyRecords[token]?.let { if (it.readout == null) it.readout = readout }
+        val first = entryReadouts.getOrPut(readout.carId) { readout }
+        if (entryReadouts.size > 20) entryReadouts.remove(entryReadouts.keys.first())
+        copyRecords[token]?.let { if (it.readout == null) it.readout = first }
     }
 
     /** [messages] less those an earlier car entry showed for [key]; never empty while [messages] has one. */
@@ -343,5 +350,8 @@ object BridgeState {
 /** What the shown-message record held for a Slack key before a car post (#95). */
 enum class ShownRecord { NONE, KEPT, CLEARED }
 
-/** Message counts of one car entry: shown, and left out because an earlier entry showed them. */
-data class CopyReadout(val shown: Int, val leftOut: Int, val record: ShownRecord)
+/**
+ * Message counts of car entry [carId] (Flack's local notification number): shown, cut by the
+ * car's message limit, and left out because an earlier entry showed them.
+ */
+data class CopyReadout(val carId: Int, val shown: Int, val overLimit: Int, val leftOut: Int, val record: ShownRecord)
