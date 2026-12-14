@@ -39,28 +39,31 @@ class RouteFieldProbeTest {
         assertTrue(report.contains("extra key 2: present"))
     }
 
-    @Test fun showsOnlyCodeStyleKeyNamesOfIdShapedValues() {
+    @Test fun keyNamesShowOnlyGenericWords() {
         record(
             null, "#paper-kites", "Riley Example", 1L,
             listOf(
                 "com.Slack.extra.channel_id" to "C0INVENTED2",
                 "team_id" to "no ids here",
+                "riley.example.team" to "U0INVENTED3",
                 "RileyExample" to "T0INVENTED4",
                 "Riley Example" to "U0INVENTED5",
-                "Team_ID" to "T0INVENTED6",
-                "kite.anchor_key" to "D0INVENTED7",
-                "EXTRA_KITE_KEY" to "G0INVENTED8",
-                "kiteD0INVENTED9" to "D0INVENTED9",
-                "kite12345" to "C0INVENTED1",
+                "EXTRA_KITE_KEY" to "G0INVENTED6",
+                "kiteD0INVENTED7" to "D0INVENTED7",
+                "kite12345" to "C0INVENTED8",
             ),
         )
         val report = probe.report()
-        assertTrue(line(report, 1, "extra key 1").contains("key name=com.Slack.extra.channel_id"))
-        assertFalse(line(report, 1, "extra key 2").contains("key name"))
-        listOf(3, 4, 5, 8, 9).forEach { assertTrue(line(report, 1, "extra key $it").contains("key name=withheld")) }
-        assertTrue(line(report, 1, "extra key 6").contains("key name=kite.anchor_key"))
-        assertTrue(line(report, 1, "extra key 7").contains("key name=EXTRA_KITE_KEY"))
-        listOf("team_id", "Team_ID", "Riley", "INVENTED", "12345").forEach { assertFalse(it, report.contains(it)) }
+        fun name(key: Int) = line(report, 1, "extra key $key").substringAfter("key name=", "none").substringBefore(';')
+        assertEquals("com.Slack.extra.channel_id", name(1))
+        assertEquals("none", name(2))
+        assertEquals("*.*.team", name(3))
+        assertEquals("**", name(4))
+        assertEquals("withheld", name(5))
+        assertEquals("EXTRA_*_KEY", name(6))
+        assertEquals("*****", name(7))
+        assertEquals("**", name(8))
+        listOf("team_id", "riley", "Riley", "kite", "KITE", "INVENTED", "12345").forEach { assertFalse(it, report.contains(it)) }
     }
 
     @Test fun showsIdPrefixLetters() {
