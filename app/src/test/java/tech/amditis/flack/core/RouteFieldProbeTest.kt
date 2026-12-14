@@ -39,22 +39,28 @@ class RouteFieldProbeTest {
         assertTrue(report.contains("extra key 2: present"))
     }
 
-    @Test fun showsOnlyExactListedKeyNames() {
+    @Test fun showsOnlyCodeStyleKeyNamesOfIdShapedValues() {
         record(
             null, "#paper-kites", "Riley Example", 1L,
             listOf(
                 "com.Slack.extra.channel_id" to "C0INVENTED2",
                 "team_id" to "no ids here",
                 "RileyExample" to "T0INVENTED4",
-                "riley.example.team" to "U0INVENTED5",
+                "Riley Example" to "U0INVENTED5",
                 "Team_ID" to "T0INVENTED6",
+                "kite.anchor_key" to "D0INVENTED7",
+                "EXTRA_KITE_KEY" to "G0INVENTED8",
+                "kiteD0INVENTED9" to "D0INVENTED9",
+                "kite12345" to "C0INVENTED1",
             ),
         )
         val report = probe.report()
         assertTrue(line(report, 1, "extra key 1").contains("key name=com.Slack.extra.channel_id"))
         assertFalse(line(report, 1, "extra key 2").contains("key name"))
-        listOf(3, 4, 5).forEach { assertTrue(line(report, 1, "extra key $it").contains("key name=not on the list")) }
-        listOf("team_id", "Team_ID", "Riley", "riley", "INVENTED").forEach { assertFalse(it, report.contains(it)) }
+        listOf(3, 4, 5, 8, 9).forEach { assertTrue(line(report, 1, "extra key $it").contains("key name=withheld")) }
+        assertTrue(line(report, 1, "extra key 6").contains("key name=kite.anchor_key"))
+        assertTrue(line(report, 1, "extra key 7").contains("key name=EXTRA_KITE_KEY"))
+        listOf("team_id", "Team_ID", "Riley", "INVENTED", "12345").forEach { assertFalse(it, report.contains(it)) }
     }
 
     @Test fun showsIdPrefixLetters() {

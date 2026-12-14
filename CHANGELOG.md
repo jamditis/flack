@@ -13,6 +13,12 @@ Changes that testers would notice, newest first. Each release on GitHub also lis
 - The car reads only the new message in a conversation. Before, Slack's
   notification kept the earlier lines, and the car read them again with
   each new message.
+- The route field probe in the test report now names any extras key that
+  holds an ID or timestamp, when the name looks like a name in app code.
+  Before, it named only keys on a fixed list, so the key that carries the
+  DM ID on Slack's summary stayed unnamed (#95). Names with spaces,
+  capitalized words, IDs or long digit runs stay withheld, and values are
+  never shown.
 
 ## 0.3.11
 
