@@ -30,13 +30,12 @@ Use meaningful tests for routing, action consumption, lifecycle failures, and pr
 
 Use sentence case headings, clear labels, and plain language. Preserve keyboard and accessibility support. Avoid unnecessary motion and decorative UI that delays the core feasibility result.
 
-## Compile before you push
+## Compile and test on hosted CI
 
-Compile the app and its debug unit tests locally before pushing changes to either. On a4000 WSL or Legion WSL, run these commands from the repository root.
+No fleet node has the Android SDK. Do not set one up. GitHub-hosted CI compiles the app and runs the unit tests, lint, APK builds and emulator jobs on every push. Read a failed run with the command below. It prints the failing test names and error lines.
 
 ```bash
-source /opt/android/flack-env.sh
-./gradlew --no-daemon --max-workers=4 :app:compileDebugUnitTestKotlin
+jawn-ops ci failures <run id> --repo jamditis/flack
 ```
 
-If a test class you changed runs quickly, run that class locally too. Keep the full unit suite, lint, APK builds, and emulator jobs on GitHub-hosted CI. See `~/.agents/docs/ci-and-worker-placement.md` for fleet placement.
+Fix every failure from one run in one push. See `~/.agents/docs/ci-and-worker-placement.md` for fleet placement.

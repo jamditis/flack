@@ -4,6 +4,16 @@ Changes that testers would notice, newest first. Each release on GitHub also lis
 
 ## Unreleased
 
+- For a thread message in a direct message, Flack now chooses Slack's
+  Reply in thread action. Slack marks a thread message with a thread
+  timestamp, but Flack looked for the key name with a capital S, as in
+  Slack's app name, and missed it. Such a message then either stayed
+  read-only or took Slack's Reply action, which posts to the main
+  conversation instead of the thread. Flack now matches thread key
+  names without regard to case. Channels, group DMs and top-level DMs
+  use the same Slack action as before. Synthetic tests cover this
+  change; a phone and car test has not yet confirmed a DM thread
+  reply (#50, #73, #95).
 - Car replies work in direct messages when Slack also posts a summary of
   the same message. A direct message has no conversation title, so Flack
   treated the summary as a second conversation and turned the reply off.

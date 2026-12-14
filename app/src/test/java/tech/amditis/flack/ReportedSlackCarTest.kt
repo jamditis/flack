@@ -332,6 +332,42 @@ class ReportedSlackCarTest {
         assertTrue(Regex("Slack reply actions offered, by the rule that chose them:\n(  .*\n)*  PAIR_MARKER_THREAD: [1-9]").containsMatchIn(TestReport.build(app)))
     }
 
+    /**
+     * Field shapes from the Dec. 14, 2026 drive report: com.slack.channel_id, team_id and
+     * notification_id on every message, and com.slack.thread_ts on thread messages only.
+     * A DM thread now uses Slack's thread action; channels, group DMs and top-level DMs
+     * keep the action they used before.
+     */
+    @Test fun theDriveReportsLowercaseThreadTimestampRoutesADmThreadAndLeavesOtherRoutesAlone() {
+        fun drive(key: String, channel: String, threadTs: String?): StatusBarNotification =
+            reportedMessage(key, channel, text = "Synthetic message $key", timestampStartMillis = 1_700_000_100_000L).also { source ->
+                source.notification.extras.putString("com.slack.channel_id", channel)
+                source.notification.extras.putString("com.slack.team_id", "T12345678")
+                source.notification.extras.putString("com.slack.notification_id", "N12345678")
+                threadTs?.let { source.notification.extras.putString("com.slack.thread_ts", it) }
+            }
+        listOf(
+            Triple("D12345678", true, "dm-thread-thread"),
+            Triple("D12345678", false, "dm-top"),
+            Triple("C12345678", true, "channel-thread-thread"),
+            Triple("C12345678", false, "channel-top-thread"),
+            Triple("G12345678", true, "group-thread-thread"),
+            Triple("G12345678", false, "group-top-thread"),
+        ).forEach { (channel, thread, expected) ->
+            val key = expected.removeSuffix("-thread")
+            val source = drive(key, channel, if (thread) "1700000000.000100" else null)
+            listener.onNotificationPosted(source)
+            val reply = carReply(manager.allNotifications.singleOrNull() ?: error("No car copy for $key"))
+            val threadAction = expected.endsWith("-thread")
+            assertEquals(key, app.getString(if (threadAction) R.string.reply_thread_label else R.string.reply_conversation_label),
+                reply.title.toString())
+            dictate(reply, "Reply for $key")
+            assertEquals(key, expected, slackReplies().last().getStringExtra("conversation"))
+            listener.onNotificationRemoved(source)
+        }
+        assertTrue(BridgeState.filterDiagnostics().contains("threadKeys=com.slack.thread_ts (earlier than message by over 2s)"))
+    }
+
     /** Conversation fields the filter cannot classify still use Slack's thread action (#73 ruling). */
     @Test fun thePairInAnUnknownConversationFormatRepliesInThread() {
         listOf(Triple("U12345678", true, "unknown-id"), Triple("C12345678", false, "channel-not-group"),

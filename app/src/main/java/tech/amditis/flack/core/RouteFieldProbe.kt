@@ -1,6 +1,7 @@
 package tech.amditis.flack.core
 
 import java.security.MessageDigest
+import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -308,12 +309,15 @@ class RouteFieldProbe {
                 times = TIMESTAMP.findAll(value).mapNotNull { timestampMillis(it.value) }.toList(),
             )
         }
+        // Key names compare without case: Slack's extras use "com.slack." while its package is "com.Slack" (#50).
         private val KNOWN_PREFIXES = listOf("", "$SLACK_PACKAGE.", "$SLACK_PACKAGE.extra.", "slack.", "slack_")
         private val THREAD_TIMESTAMPS = setOf("thread_ts", "threadTs", "parent_ts", "parentTs", "root_ts", "rootTs")
-            .flatMap { key -> KNOWN_PREFIXES.map { prefix -> "$prefix$key" } }.toSet()
-        private val THREAD_KEYS = THREAD_TIMESTAMPS + KNOWN_PREFIXES.flatMap { listOf("${it}thread_id", "${it}threadId") }
+            .flatMap { key -> KNOWN_PREFIXES.map { prefix -> "$prefix$key".lowercase(Locale.ROOT) } }.toSet()
+        private val THREAD_KEYS = THREAD_TIMESTAMPS +
+            KNOWN_PREFIXES.flatMap { listOf("${it}thread_id", "${it}threadId") }.map { it.lowercase(Locale.ROOT) }
 
-        internal fun isThreadMarkerKey(key: String): Boolean = key in THREAD_KEYS
+        internal fun isThreadMarkerKey(key: String): Boolean = key.lowercase(Locale.ROOT) in THREAD_KEYS
+        private fun isThreadTimestampKey(key: String): Boolean = key.lowercase(Locale.ROOT) in THREAD_TIMESTAMPS
 
         /**
          * Why a thread marker did or did not prove a thread, without values: each fixed
@@ -328,7 +332,7 @@ class RouteFieldProbe {
                 val millis = value?.takeIf { TIMESTAMP.matches(it) }?.let(::timestampMillis)
                 val relation = when {
                     value == null -> "not text"
-                    key !in THREAD_TIMESTAMPS -> "text"
+                    !isThreadTimestampKey(key) -> "text"
                     millis == null -> "not a timestamp"
                     messageMillis == null -> "no message time"
                     millis < messageMillis - TIME_TOLERANCE_MILLIS -> "earlier than message by over 2s"
@@ -342,7 +346,7 @@ class RouteFieldProbe {
         private const val MAX_THREAD_KEYS = 3
 
         internal fun precedesMessageAsThreadTimestamp(key: String, value: String?, messageMillis: Long): Boolean =
-            key in THREAD_TIMESTAMPS && value != null && TIMESTAMP.matches(value) &&
+            isThreadTimestampKey(key) && value != null && TIMESTAMP.matches(value) &&
                 timestampMillis(value)?.let { it > 0 && it < messageMillis } == true
 
         /**
