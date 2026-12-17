@@ -69,9 +69,9 @@ android {
         abortOnError = true
         // targetSdk is raised deliberately, after device testing (see defaultConfig).
         disable += "OldTargetApi"
-        // Reads Maven Central on every run, so an outside release fails unrelated PRs
-        // (#26, #34, #35). Dependabot (.github/dependabot.yml) tracks versions weekly.
-        disable += "NewerVersionAvailable"
+        // Both report a newer upstream release, so an outside release fails unrelated PRs
+        // (#26, #34, #35, #104, #105). Dependabot (.github/dependabot.yml) tracks versions weekly.
+        disable += setOf("NewerVersionAvailable", "GradleDependency")
         // Keep tool-version notices visible. Warnings are promoted to errors above.
         informational += "AndroidGradlePluginVersion"
     }
