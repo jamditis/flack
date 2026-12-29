@@ -2,7 +2,7 @@
 
 Changes that testers would notice, newest first. Each release on GitHub also lists the merged pull requests.
 
-## Unreleased
+## 0.3.16
 
 - A reply in a direct message stays on when a second message arrives before
   Slack updates its summary. The summary then still shows the earlier message.
@@ -18,6 +18,9 @@ Changes that testers would notice, newest first. Each release on GitHub also lis
   message or a summary, with the kind of conversation ID on each and whether
   the IDs and messages match. No IDs or text are shown (#73, #95).
 - Synthetic tests cover these changes. They still need a phone and car test.
+
+## 0.3.15
+
 - For a thread message in a direct message, Flack now chooses Slack's
   Reply in thread action. Slack marks a thread message with a thread
   timestamp, but Flack looked for the key name with a capital S, as in
@@ -28,17 +31,15 @@ Changes that testers would notice, newest first. Each release on GitHub also lis
   use the same Slack action as before. Synthetic tests cover this
   change; a phone and car test has not yet confirmed a DM thread
   reply (#50, #73, #95).
-- Car replies work in direct messages when Slack also posts a summary of
-  the same message. A direct message has no conversation title, so Flack
-  treated the summary as a second conversation and turned the reply off.
-  Flack now matches the summary to the message when both carry the same
-  conversation ID. Without it, the reply stays off, and the test report
-  counts the kind of ID each copy carried, without the ID itself.
-  Slack's summary has no shortcut ID, so Flack also takes the conversation
-  ID from the one DM-shaped value in the summary's extras (#95).
-- The car reads only the new message in a conversation. Before, Slack's
-  notification kept the earlier lines, and the car read them again with
-  each new message.
+
+## 0.3.14
+
+- Slack's summary of a direct message has no shortcut ID, so Flack now also
+  takes the conversation ID from the one DM-shaped value in the summary's
+  extras. Car replies then stay on beside such a summary (#95).
+
+## 0.3.13
+
 - The route field probe in the test report now shows the name of every
   extras key that holds an ID or timestamp. Words outside a fixed list of
   generic code words show as `*`, for example `com.Slack.extra.*_id`.
@@ -61,6 +62,18 @@ Changes that testers would notice, newest first. Each release on GitHub also lis
   pop-ups, but the phone shade still shows Flack's copy next to Slack's own
   notification. Android Auto reads the phone copy, and it showed no copies
   from a minimum-importance channel (#40).
+
+## 0.3.12
+
+- Car replies work in direct messages when Slack also posts a summary of
+  the same message. A direct message has no conversation title, so Flack
+  treated the summary as a second conversation and turned the reply off.
+  Flack now matches the summary to the message when both carry the same
+  conversation ID. Without it, the reply stays off, and the test report
+  counts the kind of ID each copy carried, without the ID itself.
+- The car reads only the new message in a conversation. Before, Slack's
+  notification kept the earlier lines, and the car read them again with
+  each new message.
 
 ## 0.3.11
 
