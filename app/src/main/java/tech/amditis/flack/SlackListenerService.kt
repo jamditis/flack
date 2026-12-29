@@ -63,9 +63,6 @@ class SlackListenerService : NotificationListenerService() {
     private val sources = HashMap<String, Source>()
     // Bounded session history also prevents a removed child being replayed as a summary.
     private val seenMessages = LinkedHashMap<GroupMessage, String>()
-    // The newest message time the car was given for each Slack key. It holds no content, so it stays
-    // when the shown messages are cleared and Slack's earlier lines are not read again (#95).
-    private val readUpTo = LinkedHashMap<String, Long>()
 
     private val packageChanges = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -131,12 +128,15 @@ class SlackListenerService : NotificationListenerService() {
      * Two messages in one DM, such as a new message and the summary of the one before it (#95).
      * Slack's Reply posts to the main conversation, so the same DM ID on both copies is one
      * destination. A thread marker on either copy, or a shared thread action, stays a clash.
+     * The sender and workspace IDs must be equal too. If a missing ID could match, one copy
+     * could match two that conflict with each other.
      */
     private fun sameDmReply(a: Source, b: Source, action: PendingIntent): Boolean {
         val first = a.identity ?: return false
         val second = b.identity ?: return false
         return action == a.dmReply && action == b.dmReply &&
-            first.conversationId == second.conversationId && compatibleMessageIds(first, second)
+            first.conversationId == second.conversationId && first.senderKey == second.senderKey &&
+            first.workspaceIds == second.workspaceIds
     }
 
     private fun sameDestination(a: Source, b: Source): Boolean {
@@ -237,17 +237,17 @@ class SlackListenerService : NotificationListenerService() {
             val source = describeSource(parsed)
             sources[sbn.key] = source
             rememberMessage(groupMessage(source, parsed), sbn.key)
-            recordWithoutForwarding(sbn, parsed)
+            recordWithoutForwarding(sbn, parsed, source)
         }
     }
 
-    private fun recordWithoutForwarding(sbn: StatusBarNotification, parsed: ParsedNotification) {
+    private fun recordWithoutForwarding(sbn: StatusBarNotification, parsed: ParsedNotification, source: Source) {
         val capability = CapabilityCheck.evaluate(parsed.facts, BridgeState.sourcePackages)
         val action = (capability as? Capability.Eligible)?.let { parsed.actionIntents[it.actionIndex] }
         if (capability !is Capability.Rejected) {
             BridgeState.registry.recordBaseline(sbn.key, parsed.fingerprint, action, parsed.actionIntents.filterNotNull())
         } else {
-            refreshBindings(BridgeState.registry.recordOther(sbn.key, parsed.actionIntents.filterNotNull()))
+            refreshBindings(BridgeState.registry.recordOther(sbn.key, source.actions, mayShareWith(source)))
         }
     }
 
@@ -312,12 +312,12 @@ class SlackListenerService : NotificationListenerService() {
             // the switch on or reaching the car neither replays old messages nor hides a
             // shared action.
             recordRouteFields(parsed, CapabilityCheck.evaluate(parsed.facts, BridgeState.sourcePackages))
-            recordWithoutForwarding(sbn, parsed)
+            recordWithoutForwarding(sbn, parsed, source)
             rememberMessage(message, sbn.key)
             return
         }
         if (decision.row == FilterRow.ALREADY_FORWARDED) {
-            refreshBindings(BridgeState.registry.recordOther(sbn.key, source.actions))
+            refreshBindings(BridgeState.registry.recordOther(sbn.key, source.actions, mayShareWith(source)))
             BridgeState.registry.recordBaseline(sbn.key, parsed.fingerprint, null, source.actions)
             return
         }
@@ -491,11 +491,6 @@ class SlackListenerService : NotificationListenerService() {
         placement: ReplyPlacement = ReplyPlacement.UNSTATED,
     ): Boolean {
         val record = BridgeState.shownRecord(binding.notificationKey)
-        if (record != ShownRecord.KEPT) {
-            readUpTo[binding.notificationKey]?.let { time ->
-                BridgeState.rememberShown(binding.notificationKey, EARLIER_ENTRY, conversation.messages.filter { it.timestampMillis in 1..time })
-            }
-        }
         val messages = BridgeState.unshownMessages(binding.notificationKey, binding.carNotificationId, conversation.messages)
         val posted = CarNotificationPublisher.post(this, binding,
             CarCopyContent(conversation.copy(messages = messages), placement), alert)
@@ -504,15 +499,9 @@ class SlackListenerService : NotificationListenerService() {
             BridgeState.recordReadout(binding.token, CopyReadout(binding.carNotificationId, shown, messages.size - shown,
                 conversation.messages.size - messages.size, record))
             BridgeState.rememberShown(binding.notificationKey, binding.carNotificationId, messages)
-            rememberReadTime(binding.notificationKey, messages.maxOf { it.timestampMillis })
         }
         if (posted && alert) BridgeState.countForwarded()
         return posted
-    }
-
-    private fun rememberReadTime(key: String, time: Long) {
-        readUpTo[key] = maxOf(time, readUpTo.remove(key) ?: 0L)
-        if (readUpTo.size > DEFAULT_MAX_BINDINGS) readUpTo.remove(readUpTo.keys.first())
     }
 
     private fun refreshBindings(bindings: Collection<Binding<android.app.PendingIntent>>) {
@@ -552,8 +541,6 @@ class SlackListenerService : NotificationListenerService() {
         sbn.packageName in BridgeState.sourcePackages && sbn.user == Process.myUserHandle()
 
     private companion object {
-        /** Stands for a car entry that is gone. Real car notification IDs start at 1. */
-        const val EARLIER_ENTRY = 0
         val API_LOOKUP_WORKER: Executor = Executors.newSingleThreadExecutor()
     }
 }

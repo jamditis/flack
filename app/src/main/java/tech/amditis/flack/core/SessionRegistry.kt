@@ -231,7 +231,10 @@ class SessionRegistry<A : Any>(
     }
 
     private fun clashes(notificationKey: String, action: A, mayShare: (String, A) -> Boolean): Boolean =
-        knownActions.any { (key, known) -> key != notificationKey && action in known && !mayShare(key, action) }
+        knownActions.any { (key, known) ->
+            // An action another conversation has already held stays unsafe for a new copy.
+            key != notificationKey && action in known && (!mayShare(key, action) || action in conflicted[key].orEmpty())
+        }
 
     private fun replyOwners(notificationKey: String, actions: Collection<A>, mayShare: (String, A) -> Boolean): List<String> =
         entries.filter { (key, entry) ->

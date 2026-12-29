@@ -193,7 +193,7 @@ class ReportedSlackCarTest {
     @Test fun afterTheCarReconnectsOnlyLinesTheCarHasNotReadAreRead() {
         fun texts() = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(manager.allNotifications.single())!!
             .messages.map { it.text.toString() }
-        fun message(vararg lines: String) = reportedMessage("dm-child", "D12345678", text = lines.last(),
+        fun message(vararg lines: String) = reportedMessage("dm-reconnect", "D12345678", text = lines.last(),
             history = lines.dropLast(1).map { "Riley Example" to it })
         listener.onNotificationPosted(message("First line"))
         listener.onCarConnectionChanged(false)
@@ -204,6 +204,21 @@ class ReportedSlackCarTest {
         assertEquals(listOf("Second line", "Third line"), texts())
         listener.onNotificationPosted(message("First line", "Second line", "Third line", "Fourth line"))
         assertEquals(listOf("Fourth line"), texts())
+        // Android can replace the listener while the process lives on.
+        BridgeState.forgetShown()
+        BridgeState.registry.clear()
+        nm.cancelAll()
+        listener = Robolectric.buildService(SlackListenerService::class.java).create().get()
+        listener.onNotificationPosted(message("First line", "Second line", "Third line", "Fourth line", "Fifth line"))
+        assertEquals(listOf("Fifth line"), texts())
+    }
+
+    @Test fun aLineAtTheSameTimeAsTheLastOneReadIsStillNew() {
+        fun line(text: String, time: Long) = tech.amditis.flack.core.Message("Riley Example", false, text, time)
+        val (read, sameTime, later) = listOf(line("Read", 1_000L), line("Same time", 1_000L), line("Later", 2_000L))
+        BridgeState.rememberShown("same-time", 1, listOf(read))
+        BridgeState.forgetShown("same-time")
+        assertEquals(listOf(sameTime, later), BridgeState.unshownMessages("same-time", 2, listOf(read, sameTime, later)))
     }
 
     /**
@@ -306,6 +321,9 @@ class ReportedSlackCarTest {
         listener.onNotificationPosted(summaryOf(first, "dm-summary"))
         val second = child("Synthetic second DM message", 5_000L)
         listener.onNotificationPosted(second)
+        // Slack can also repeat the older summary after the new message.
+        listener.onNotificationPosted(summaryOf(first, "dm-summary"))
+        assertEquals(app.getString(R.string.reply_conversation_label), carReply(manager.allNotifications.single()).title.toString())
         listener.onNotificationPosted(summaryOf(second, "dm-summary"))
         val reply = carReply(manager.allNotifications.single())
         assertEquals(app.getString(R.string.reply_conversation_label), reply.title.toString())
@@ -343,6 +361,24 @@ class ReportedSlackCarTest {
                 mapOf("com.slack.team_id" to "T87654321")))
         assertEquals(List(2) { app.getString(R.string.reply_unavailable_label) }, labels)
         assertTrue(slackReplies().isEmpty())
+    }
+
+    /** A copy without a workspace ID cannot stay usable when two others show that the action has two workspaces. */
+    @Test fun aCopyWithoutAWorkspaceCannotKeepAReplyThatTwoWorkspacesHold() {
+        val copies = listOf("T12345678", null, "T87654321").mapIndexed { index, team ->
+            withReply(reportedMessage("dm-$index", "D12345678", text = "Synthetic $index", timestampStartMillis = 1_000L * (index + 1)),
+                "dm-reply", team?.let { mapOf("com.slack.team_id" to it) }.orEmpty())
+        }
+        copies.forEach(listener::onNotificationPosted)
+        val replies = manager.allNotifications.map { carReply(it) }
+        assertEquals(3, replies.size)
+        replies.forEach { dictate(it, "Do not send") }
+        assertTrue(slackReplies().isEmpty())
+        // The conflict outlives the notification that showed it.
+        listener.onNotificationRemoved(copies[2])
+        listener.onNotificationPosted(withReply(reportedMessage("dm-3", "D12345678", text = "Synthetic 3", timestampStartMillis = 9_000L),
+            "dm-reply", mapOf("com.slack.team_id" to "T12345678")))
+        assertFalse(BridgeState.registry.findBinding { it.notificationKey == "dm-3" }!!.canReply)
     }
 
     /** The thread copy uses its own thread action. The main copy's Reply stays off, because the thread copy also holds it. */

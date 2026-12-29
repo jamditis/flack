@@ -69,10 +69,11 @@ object BridgeState {
     // Per Slack key: each message given to the car and the car entry that first showed it.
     // Slack keeps earlier lines in its notification; a new car entry must not read them again (#95).
     // Memory only; cleared with the source, on withdrawal and when the listener disconnects.
-    // The listener keeps the newest time read, so a cleared record does not bring old lines back.
     private val shownInCar = LinkedHashMap<String, LinkedHashMap<Message, Int>>()
-    // Slack keys whose record was cleared, so the report can tell a cleared record from a new key.
-    private val clearedShown = LinkedHashSet<String>()
+    // Slack keys whose record was cleared, with the newest message time it held and how many messages
+    // had that time. Neither is content, so they stay, and the next car entry does not read Slack's
+    // earlier lines again (#95).
+    private val clearedShown = LinkedHashMap<String, Pair<Long, Int>>()
     // First readout of each car entry: a quiet update can replace the token but not the entry's counts.
     private val entryReadouts = LinkedHashMap<Int, CopyReadout>()
 
@@ -267,7 +268,14 @@ object BridgeState {
 
     /** [messages] less those an earlier car entry showed for [key]; never empty while [messages] has one. */
     @Synchronized fun unshownMessages(key: String, carId: Int, messages: List<Message>): List<Message> {
-        val shown = shownInCar[key]
+        val shown = shownInCar[key] ?: clearedShown[key]?.let { (time, count) ->
+            // Car entry 0 stands for one that is gone. Real entries start at 1.
+            LinkedHashMap<Message, Int>().also { earlier ->
+                messages.filter { it.timestampMillis in 1 until time }.forEach { earlier[it] = 0 }
+                if (time > 0) messages.filter { it.timestampMillis == time }.take(count).forEach { earlier[it] = 0 }
+                shownInCar[key] = earlier
+            }
+        }
         // A quiet update of the same entry keeps what that entry already showed.
         return messages.filter { shown?.get(it).let { first -> first == null || first == carId } }
             .ifEmpty { messages.takeLast(1) }
@@ -278,19 +286,21 @@ object BridgeState {
         shownInCar[key] = shown
         messages.forEach { shown.putIfAbsent(it, carId) }
         while (shown.size > DEFAULT_MAX_BINDINGS) shown.remove(shown.keys.first())
-        if (shownInCar.size > DEFAULT_MAX_BINDINGS) markCleared(shownInCar.keys.first().also { shownInCar.remove(it) })
+        if (shownInCar.size > DEFAULT_MAX_BINDINGS) markCleared(shownInCar.keys.first())
     }
 
     /** Forgets [key]'s record, or every record when [key] is null. */
     @Synchronized fun forgetShown(key: String? = null) {
         val forgotten = if (key == null) shownInCar.keys.toList() else listOfNotNull(key.takeIf { it in shownInCar })
-        forgotten.forEach { markCleared(it); shownInCar.remove(it) }
+        forgotten.forEach(::markCleared)
     }
 
     private fun markCleared(key: String) {
-        clearedShown.remove(key)
-        clearedShown.add(key)
-        if (clearedShown.size > DEFAULT_MAX_BINDINGS) clearedShown.remove(clearedShown.first())
+        val times = shownInCar.remove(key).orEmpty().keys.map { it.timestampMillis }
+        val newest = times.maxOrNull() ?: 0L
+        val mark = newest to times.count { it == newest }
+        clearedShown[key] = maxOf(mark, clearedShown.remove(key) ?: mark, compareBy<Pair<Long, Int>>({ it.first }, { it.second }))
+        if (clearedShown.size > DEFAULT_MAX_BINDINGS) clearedShown.remove(clearedShown.keys.first())
     }
 
     @Synchronized fun countForwarded() { forwarded++ }

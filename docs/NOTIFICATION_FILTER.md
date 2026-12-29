@@ -47,8 +47,8 @@ as a match for this exception.
 A second exception covers two messages in one DM, such as a new message and a
 summary that still shows the one before it (#95). They may share Slack's plain
 **Reply** action, which posts to the main conversation, when both are one-to-one
-and have the same DM-shaped ID, no known sender or workspace ID conflicts, and
-neither has a thread marker. A shared **Reply in thread** action stays a clash.
+with the same DM-shaped ID, sender key and workspace IDs, and neither has a
+thread marker. A shared **Reply in thread** action stays a clash.
 Any other notification with the same action still disables every reply that uses
 it. The test report counts what shared each refused action, by ID shape.
 
@@ -61,8 +61,8 @@ again nor reset a consumed reply. A child cannot take over a different group's c
 On listener connection, existing notifications establish the baseline. Paused or
 disconnected-car arrivals also establish a baseline. A summary's existing message
 cannot replay through a new child key. Listener disconnection clears all content
-and bindings. The time of the newest message given to the car stays in memory for
-up to 50 Slack keys, so the next message does not bring back lines the car has
+and bindings. The time of the newest message given to the car, and how many had that
+time, stay in memory for up to 50 Slack keys, so the next message does not bring back lines the car has
 read. Recent cross-key message history is capped at 50 entries, matching
 the session registry's binding limit.
 
