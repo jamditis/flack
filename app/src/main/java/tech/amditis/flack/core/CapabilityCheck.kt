@@ -144,6 +144,11 @@ object CapabilityCheck {
     private fun reject(reason: RejectReason) = Capability.Rejected(reason)
     private fun readOnly(reason: RejectReason) = Capability.ReadOnly(reason)
 
+    /** The position of Slack's one plain Reply action, which posts to the main conversation. Null for none or several. */
+    fun conversationReplyIndex(facts: SourceFacts): Int? =
+        facts.replyActions.withIndex().filter { it.value.freeFormResultKeys.isNotEmpty() && isSlackPlainReply(it.value) }
+            .singleOrNull()?.index
+
     private fun isSlackPlainReply(action: ReplyActionFacts): Boolean =
         action.semanticAction == SEMANTIC_ACTION_NONE && action.title?.trim().equals("Reply", ignoreCase = true)
 

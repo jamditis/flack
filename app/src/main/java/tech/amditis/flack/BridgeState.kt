@@ -5,7 +5,6 @@ import android.content.Context
 import androidx.core.content.edit
 import tech.amditis.flack.core.ApiReadOnlyReason
 import tech.amditis.flack.core.ConsumeRejection
-import tech.amditis.flack.core.ConversationIdShape
 import tech.amditis.flack.core.DEFAULT_MAX_BINDINGS
 import tech.amditis.flack.core.Message
 import tech.amditis.flack.core.RejectReason
@@ -71,15 +70,17 @@ object BridgeState {
     // Slack keeps earlier lines in its notification; a new car entry must not read them again (#95).
     // Memory only; cleared with the source, on withdrawal and when the listener disconnects.
     private val shownInCar = LinkedHashMap<String, LinkedHashMap<Message, Int>>()
-    // Slack keys whose record was cleared, so the report can tell a cleared record from a new key.
-    private val clearedShown = LinkedHashSet<String>()
+    // Slack keys whose record was cleared, with the newest message time it held and how many messages
+    // had that time. Neither is content, so they stay, and the next car entry does not read Slack's
+    // earlier lines again (#95).
+    private val clearedShown = LinkedHashMap<String, Pair<Long, Int>>()
     // First readout of each car entry: a quiet update can replace the token but not the entry's counts.
     private val entryReadouts = LinkedHashMap<Int, CopyReadout>()
 
     private val rejections = EnumMap<RejectReason, Int>(RejectReason::class.java)
     private val readOnlyReasons = EnumMap<RejectReason, Int>(RejectReason::class.java)
-    // Shape pairs only (at most 25): what a refused titleless DM summary match carried (#95).
-    private val refusedDmSummaries = java.util.TreeMap<String, Int>()
+    // Fixed words and ID shapes only (at most 25 lines): what shared a refused reply action (#95).
+    private val refusedSharing = java.util.TreeMap<String, Int>()
     private val replyRules = EnumMap<ReplyRule, Int>(ReplyRule::class.java)
     private val replyRejections = EnumMap<ConsumeRejection, Int>(ConsumeRejection::class.java)
     private val apiReadOnlyReasons = EnumMap<ApiReadOnlyReason, Int>(ApiReadOnlyReason::class.java)
@@ -267,7 +268,14 @@ object BridgeState {
 
     /** [messages] less those an earlier car entry showed for [key]; never empty while [messages] has one. */
     @Synchronized fun unshownMessages(key: String, carId: Int, messages: List<Message>): List<Message> {
-        val shown = shownInCar[key]
+        val shown = shownInCar[key] ?: clearedShown[key]?.let { (time, count) ->
+            // Car entry 0 stands for one that is gone. Real entries start at 1.
+            LinkedHashMap<Message, Int>().also { earlier ->
+                messages.filter { it.timestampMillis in 1 until time }.forEach { earlier[it] = 0 }
+                if (time > 0) messages.filter { it.timestampMillis == time }.take(count).forEach { earlier[it] = 0 }
+                shownInCar[key] = earlier
+            }
+        }
         // A quiet update of the same entry keeps what that entry already showed.
         return messages.filter { shown?.get(it).let { first -> first == null || first == carId } }
             .ifEmpty { messages.takeLast(1) }
@@ -278,27 +286,28 @@ object BridgeState {
         shownInCar[key] = shown
         messages.forEach { shown.putIfAbsent(it, carId) }
         while (shown.size > DEFAULT_MAX_BINDINGS) shown.remove(shown.keys.first())
-        if (shownInCar.size > DEFAULT_MAX_BINDINGS) markCleared(shownInCar.keys.first().also { shownInCar.remove(it) })
+        if (shownInCar.size > DEFAULT_MAX_BINDINGS) markCleared(shownInCar.keys.first())
     }
 
     /** Forgets [key]'s record, or every record when [key] is null. */
     @Synchronized fun forgetShown(key: String? = null) {
         val forgotten = if (key == null) shownInCar.keys.toList() else listOfNotNull(key.takeIf { it in shownInCar })
-        forgotten.forEach { markCleared(it); shownInCar.remove(it) }
+        forgotten.forEach(::markCleared)
     }
 
     private fun markCleared(key: String) {
-        clearedShown.remove(key)
-        clearedShown.add(key)
-        if (clearedShown.size > DEFAULT_MAX_BINDINGS) clearedShown.remove(clearedShown.first())
+        val times = shownInCar.remove(key).orEmpty().keys.map { it.timestampMillis }
+        val newest = times.maxOrNull() ?: 0L
+        val mark = newest to times.count { it == newest }
+        clearedShown[key] = maxOf(mark, clearedShown.remove(key) ?: mark, compareBy<Pair<Long, Int>>({ it.first }, { it.second }))
+        if (clearedShown.size > DEFAULT_MAX_BINDINGS) clearedShown.remove(clearedShown.keys.first())
     }
 
     @Synchronized fun countForwarded() { forwarded++ }
     @Synchronized fun countAmbiguous() { ambiguous++ }
 
-    @Synchronized fun countRefusedDmSummary(summary: ConversationIdShape, child: ConversationIdShape) {
-        val shapes = "summary=${summary.name}; child=${child.name}"
-        refusedDmSummaries[shapes] = (refusedDmSummaries[shapes] ?: 0) + 1
+    @Synchronized fun countRefusedSharing(shape: String) {
+        if (shape in refusedSharing || refusedSharing.size < 25) refusedSharing[shape] = (refusedSharing[shape] ?: 0) + 1
     }
     @Synchronized fun countAcknowledged() { acknowledged++ }
     @Synchronized fun recordHandoff(status: HandoffStatus, slackCode: String? = null) {
@@ -318,10 +327,10 @@ object BridgeState {
             appendLine("Slack notifications read-only (reply not offered):")
             readOnlyReasons.forEach { (reason, count) -> appendLine("  ${reason.name}: $count") }
         }
-        if (refusedDmSummaries.isNotEmpty()) {
+        if (refusedSharing.isNotEmpty()) {
             appendLine()
-            appendLine("DM summaries sharing a reply action without the same DM ID, by conversation ID shape:")
-            refusedDmSummaries.forEach { (shapes, count) -> appendLine("  $shapes: $count") }
+            appendLine("Reply actions refused because another notification has the same one, by conversation ID shape:")
+            refusedSharing.forEach { (shapes, count) -> appendLine("  $shapes: $count") }
         }
         if (replyRules.isNotEmpty()) {
             appendLine()

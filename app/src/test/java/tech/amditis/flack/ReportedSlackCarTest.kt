@@ -173,7 +173,7 @@ class ReportedSlackCarTest {
         }
         assertEquals(messages.size, postedIds.toSet().size)
         assertEquals(before + messages.size, BridgeState.forwarded)
-        // Slack removes its notification: the record is cleared, and the next entry reads every line again.
+        // Slack removes its notification: the messages are cleared, but the next entry still reads only the new line.
         val fourth = reportedMessage("channel-child", text = "Fourth test message", history = messages.map { "Riley Example" to it })
         listener.onNotificationRemoved(fourth)
         listener.onNotificationPosted(fourth)
@@ -182,11 +182,43 @@ class ReportedSlackCarTest {
             listOf(
                 "shown 1, over limit 0, left out 1, record KEPT",
                 "shown 1, over limit 0, left out 2, record KEPT",
-                "shown 4, over limit 0, left out 0, record CLEARED",
+                "shown 1, over limit 0, left out 3, record CLEARED",
             ),
             copies.takeLast(3).map { it.substringAfter(": shown ").let { counts -> "shown $counts" } },
         )
         listOf("Riley", "test message").forEach { assertFalse(it, copies.joinToString().contains(it)) }
+    }
+
+    /** Leaving the car clears the shown messages. Lines the car read stay unread; a line that arrived meanwhile is new. */
+    @Test fun afterTheCarReconnectsOnlyLinesTheCarHasNotReadAreRead() {
+        fun texts() = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(manager.allNotifications.single())!!
+            .messages.map { it.text.toString() }
+        fun message(vararg lines: String) = reportedMessage("dm-reconnect", "D12345678", text = lines.last(),
+            history = lines.dropLast(1).map { "Riley Example" to it })
+        listener.onNotificationPosted(message("First line"))
+        listener.onCarConnectionChanged(false)
+        listener.onNotificationPosted(message("First line", "Second line"))
+        listener.onCarConnectionChanged(true)
+        assertEquals(0, manager.size())
+        listener.onNotificationPosted(message("First line", "Second line", "Third line"))
+        assertEquals(listOf("Second line", "Third line"), texts())
+        listener.onNotificationPosted(message("First line", "Second line", "Third line", "Fourth line"))
+        assertEquals(listOf("Fourth line"), texts())
+        // Android can replace the listener while the process lives on.
+        BridgeState.forgetShown()
+        BridgeState.registry.clear()
+        nm.cancelAll()
+        listener = Robolectric.buildService(SlackListenerService::class.java).create().get()
+        listener.onNotificationPosted(message("First line", "Second line", "Third line", "Fourth line", "Fifth line"))
+        assertEquals(listOf("Fifth line"), texts())
+    }
+
+    @Test fun aLineAtTheSameTimeAsTheLastOneReadIsStillNew() {
+        fun line(text: String, time: Long) = tech.amditis.flack.core.Message("Riley Example", false, text, time)
+        val (read, sameTime, later) = listOf(line("Read", 1_000L), line("Same time", 1_000L), line("Later", 2_000L))
+        BridgeState.rememberShown("same-time", 1, listOf(read))
+        BridgeState.forgetShown("same-time")
+        assertEquals(listOf(sameTime, later), BridgeState.unshownMessages("same-time", 2, listOf(read, sameTime, later)))
     }
 
     /**
@@ -234,7 +266,7 @@ class ReportedSlackCarTest {
         assertTrue(slackReplies().isEmpty())
         // The next car report shows which ID shape Slack's DM summary carried, never a value.
         val report = BridgeState.diagnostics()
-        assertTrue(report.contains("summary=MISSING; child=DM: "))
+        assertTrue(report.contains("message=DM with summary=MISSING; IDs missing; same message: "))
         assertFalse(report.contains("D12345678"))
         assertFalse(report.contains("Synthetic DM message"))
     }
@@ -265,6 +297,99 @@ class ReportedSlackCarTest {
             dictate(carReply(copy), "Do not send")
         }
         assertTrue(slackReplies().isEmpty())
+    }
+
+    /** [source] with the action list of the reports, where Reply is [reply] and the other two belong to the message. */
+    private fun withReply(source: StatusBarNotification, reply: String, extras: Map<String, String> = emptyMap()): StatusBarNotification {
+        val plain = source.notification.actions.last()
+        val shared = Notification.Action.Builder(null, plain.title, SyntheticSlack.replyIntent(app, reply))
+            .addRemoteInput(plain.remoteInputs.single()).addExtras(plain.extras).setSemanticAction(0).build()
+        source.notification.actions = source.notification.actions.dropLast(1).toTypedArray() + shared
+        extras.forEach { (key, value) -> source.notification.extras.putString(key, value) }
+        return source
+    }
+
+    private fun driveExtras(channel: String) = mapOf("com.slack.channel_id" to channel, "com.slack.team_id" to "T12345678")
+
+    /** Slack updates the child first, so its summary still shows the message before it (#95). */
+    @Test fun theNextDmMessageKeepsItsReplyWhileTheSummaryShowsTheOneBefore() {
+        val ambiguousBefore = BridgeState.ambiguous
+        fun child(text: String, time: Long) = withReply(
+            reportedMessage("dm-child", "D12345678", text = text, timestampStartMillis = time), "dm-reply", driveExtras("D12345678"))
+        val first = child("Synthetic first DM message", 1_000L)
+        listener.onNotificationPosted(first)
+        listener.onNotificationPosted(summaryOf(first, "dm-summary"))
+        val second = child("Synthetic second DM message", 5_000L)
+        listener.onNotificationPosted(second)
+        // Slack can also repeat the older summary after the new message.
+        listener.onNotificationPosted(summaryOf(first, "dm-summary"))
+        assertEquals(app.getString(R.string.reply_conversation_label), carReply(manager.allNotifications.single()).title.toString())
+        listener.onNotificationPosted(summaryOf(second, "dm-summary"))
+        val reply = carReply(manager.allNotifications.single())
+        assertEquals(app.getString(R.string.reply_conversation_label), reply.title.toString())
+        dictate(reply, "Second message response")
+        assertEquals(listOf("dm-reply"), slackReplies().map { it.getStringExtra("conversation") })
+        assertEquals(ambiguousBefore, BridgeState.ambiguous)
+    }
+
+    private fun twoSharing(first: StatusBarNotification, second: StatusBarNotification): List<String> {
+        listOf(first, second).forEach(listener::onNotificationPosted)
+        return manager.allNotifications.map { carReply(it) }.onEach { dictate(it, "Shared reply") }.map { it.title.toString() }
+    }
+
+    @Test fun twoNotificationsInOneDmMayShareSlacksReply() {
+        val labels = twoSharing(
+            withReply(reportedMessage("dm-one", "D12345678", text = "Synthetic one"), "dm-reply"),
+            withReply(reportedMessage("dm-two", "D12345678", text = "Synthetic two", timestampStartMillis = 5_000L), "dm-reply"))
+        assertEquals(List(2) { app.getString(R.string.reply_conversation_label) }, labels)
+        assertEquals(listOf("dm-reply", "dm-reply"), slackReplies().map { it.getStringExtra("conversation") })
+    }
+
+    @Test fun twoDmsThatShareSlacksReplySendNothing() {
+        val labels = twoSharing(
+            withReply(reportedMessage("dm-one", "D12345678", text = "Synthetic one"), "dm-reply"),
+            withReply(reportedMessage("dm-two", "D87654321", text = "Synthetic two", timestampStartMillis = 5_000L), "dm-reply"))
+        assertEquals(List(2) { app.getString(R.string.reply_unavailable_label) }, labels)
+        assertTrue(slackReplies().isEmpty())
+        assertTrue(BridgeState.diagnostics().contains("message=DM with message=DM; IDs different; different message: "))
+    }
+
+    @Test fun oneDmIdInTwoWorkspacesDoesNotShareSlacksReply() {
+        val labels = twoSharing(
+            withReply(reportedMessage("dm-one", "D12345678", text = "Synthetic one"), "dm-reply", mapOf("com.slack.team_id" to "T12345678")),
+            withReply(reportedMessage("dm-two", "D12345678", text = "Synthetic two", timestampStartMillis = 5_000L), "dm-reply",
+                mapOf("com.slack.team_id" to "T87654321")))
+        assertEquals(List(2) { app.getString(R.string.reply_unavailable_label) }, labels)
+        assertTrue(slackReplies().isEmpty())
+    }
+
+    /** A copy without a workspace ID cannot stay usable when two others show that the action has two workspaces. */
+    @Test fun aCopyWithoutAWorkspaceCannotKeepAReplyThatTwoWorkspacesHold() {
+        val copies = listOf("T12345678", null, "T87654321").mapIndexed { index, team ->
+            withReply(reportedMessage("dm-$index", "D12345678", text = "Synthetic $index", timestampStartMillis = 1_000L * (index + 1)),
+                "dm-reply", team?.let { mapOf("com.slack.team_id" to it) }.orEmpty())
+        }
+        copies.forEach(listener::onNotificationPosted)
+        val replies = manager.allNotifications.map { carReply(it) }
+        assertEquals(3, replies.size)
+        replies.forEach { dictate(it, "Do not send") }
+        assertTrue(slackReplies().isEmpty())
+        // The conflict outlives the notification that showed it.
+        listener.onNotificationRemoved(copies[2])
+        listener.onNotificationPosted(withReply(reportedMessage("dm-3", "D12345678", text = "Synthetic 3", timestampStartMillis = 9_000L),
+            "dm-reply", mapOf("com.slack.team_id" to "T12345678")))
+        assertFalse(BridgeState.registry.findBinding { it.notificationKey == "dm-3" }!!.canReply)
+    }
+
+    /** The thread copy uses its own thread action. The main copy's Reply stays off, because the thread copy also holds it. */
+    @Test fun aDmThreadThatHoldsTheMainReplyTurnsOnlyTheMainReplyOff() {
+        val main = withReply(reportedMessage("dm-main", "D12345678", text = "Synthetic main"), "dm-reply")
+        val thread = withReply(reportedMessage("dm-thread", "D12345678", text = "Synthetic thread", timestampStartMillis = 1_700_000_100_000L),
+            "dm-reply", mapOf("com.slack.thread_ts" to "1700000000.000100"))
+        val labels = twoSharing(main, thread)
+        assertEquals(setOf(app.getString(R.string.reply_unavailable_label), app.getString(R.string.reply_thread_label)), labels.toSet())
+        assertEquals(listOf("dm-thread-thread"), slackReplies().map { it.getStringExtra("conversation") })
+        assertTrue(BridgeState.diagnostics().contains("message=DM with thread=DM; IDs same; different message: "))
     }
 
     @Test fun aSummaryPostedFirstWithTheSameActionsKeepsTheChildReply() {

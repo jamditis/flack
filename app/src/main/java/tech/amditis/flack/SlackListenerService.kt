@@ -53,6 +53,11 @@ class SlackListenerService : NotificationListenerService() {
         val group: String?, val summary: Boolean, val actions: List<PendingIntent>,
         val readable: Boolean, val identity: ParsedNotification.MessageIdentity?, val messaging: Boolean,
         val latestIncoming: Message?,
+        /** The action a car reply to this notification uses. */
+        val reply: PendingIntent?,
+        /** Slack's plain Reply action in a one-to-one DM with a DM-shaped ID and no thread marker. */
+        val dmReply: PendingIntent?,
+        val threadMarker: Boolean,
     )
     private data class GroupMessage(val group: String, val identity: ParsedNotification.MessageIdentity)
     private val sources = HashMap<String, Source>()
@@ -82,28 +87,57 @@ class SlackListenerService : NotificationListenerService() {
         super.onDestroy()
     }
 
-    private fun describeSource(parsed: ParsedNotification) = Source(
-        parsed.groupKey,
-        parsed.facts.isGroupSummary, parsed.actionIntents.filterNotNull(),
-        CapabilityCheck.evaluate(parsed.facts, BridgeState.sourcePackages) !is Capability.Rejected,
-        parsed.newestMessageIdentity, parsed.hasMessagingMessages,
-        parsed.facts.conversation?.messages?.lastOrNull { !it.fromSelf },
-    )
+    private fun describeSource(parsed: ParsedNotification): Source {
+        val capability = CapabilityCheck.evaluate(parsed.facts, BridgeState.sourcePackages)
+        val identity = parsed.newestMessageIdentity
+        val mainDm = identity?.isGroup == false && !parsed.facts.hasThreadMarker &&
+            NotificationFilter.conversationIdShape(identity.conversationId) == ConversationIdShape.DM
+        return Source(
+            parsed.groupKey,
+            parsed.facts.isGroupSummary, parsed.actionIntents.filterNotNull(),
+            capability !is Capability.Rejected,
+            identity, parsed.hasMessagingMessages,
+            parsed.facts.conversation?.messages?.lastOrNull { !it.fromSelf },
+            reply = (capability as? Capability.Eligible)?.let { parsed.actionIntents[it.actionIndex] },
+            dmReply = if (mainDm) CapabilityCheck.conversationReplyIndex(parsed.facts)?.let { parsed.actionIntents[it] } else null,
+            threadMarker = parsed.facts.hasThreadMarker,
+        )
+    }
 
     private fun groupMessage(source: Source, parsed: ParsedNotification): GroupMessage? =
         source.group?.let { group -> parsed.newestMessageIdentity?.let { GroupMessage(group, it) } }
 
     /**
-     * Live notifications that show [source]'s exact message and may share its reply
-     * action: its group summary, or the child a summary represents (0.3.8 report, #73).
-     * The display match in [coversSummary] lets missing IDs pass, so this also needs
-     * positive evidence of one destination: the same conversation and type, and the
-     * same set of actions. Without it, a shared action stays a clash.
+     * Whether two live notifications may hold the same reply [action]. Both cases need
+     * positive evidence of one destination. Without it, a shared action stays a clash.
      */
-    private fun sameMessageKeys(key: String, source: Source): Set<String> = sources.filter { (otherKey, other) ->
-        otherKey != key && sameDestination(source, other) &&
-            ((source.summary && coversSummary(other, source)) || (other.summary && coversSummary(source, other)))
-    }.keys
+    private fun mayShare(a: Source, b: Source, action: PendingIntent): Boolean = sameMessage(a, b) || sameDmReply(a, b, action)
+
+    private fun mayShareWith(source: Source): (String, PendingIntent) -> Boolean =
+        { otherKey, action -> sources[otherKey]?.let { mayShare(source, it, action) } == true }
+
+    /**
+     * A group summary and the child it represents (0.3.8 report, #73). The display match
+     * in [coversSummary] lets missing IDs pass, so this also needs the same conversation
+     * and type, and the same set of actions.
+     */
+    private fun sameMessage(a: Source, b: Source): Boolean = sameDestination(a, b) &&
+        ((a.summary && coversSummary(b, a)) || (b.summary && coversSummary(a, b)))
+
+    /**
+     * Two messages in one DM, such as a new message and the summary of the one before it (#95).
+     * Slack's Reply posts to the main conversation, so the same DM ID on both copies is one
+     * destination. A thread marker on either copy, or a shared thread action, stays a clash.
+     * The sender and workspace IDs must be equal too. If a missing ID could match, one copy
+     * could match two that conflict with each other.
+     */
+    private fun sameDmReply(a: Source, b: Source, action: PendingIntent): Boolean {
+        val first = a.identity ?: return false
+        val second = b.identity ?: return false
+        return action == a.dmReply && action == b.dmReply &&
+            first.conversationId == second.conversationId && first.senderKey == second.senderKey &&
+            first.workspaceIds == second.workspaceIds
+    }
 
     private fun sameDestination(a: Source, b: Source): Boolean {
         val first = a.identity ?: return false
@@ -127,25 +161,31 @@ class SlackListenerService : NotificationListenerService() {
     }
 
     /**
-     * Content-free evidence for #95: a titleless one-to-one DM summary and the child it
-     * shows share a reply action, but not the same DM-shaped conversation ID. Shapes only.
+     * Content-free evidence for #95: which kind of notification shares a message's reply
+     * action when Flack refuses it, and how their conversation IDs and messages compare.
      */
-    private fun recordRefusedDmSummaries(key: String, source: Source) {
-        sources.forEach { (otherKey, other) ->
-            if (otherKey == key) return@forEach
-            val (child, summary) = when {
-                source.summary && coversSummary(other, source) -> other to source
-                other.summary && coversSummary(source, other) -> source to other
-                else -> return@forEach
+    private fun recordRefusedSharing(key: String, source: Source) {
+        fun label(item: Source): String {
+            val kind = if (item.summary) "summary" else if (item.threadMarker) "thread" else "message"
+            return "$kind=${NotificationFilter.conversationIdShape(item.identity?.conversationId).name}"
+        }
+        fun record(holder: Source, other: Source) {
+            val reply = holder.reply ?: return
+            if (holder.summary || reply !in other.actions || mayShare(holder, other, reply)) return
+            val first = holder.identity
+            val second = other.identity
+            val ids = when {
+                first?.conversationId == null || second?.conversationId == null -> "missing"
+                first.conversationId == second.conversationId -> "same"
+                else -> "different"
             }
-            val childMessage = child.identity ?: return@forEach
-            val summaryMessage = summary.identity ?: return@forEach
-            if (childMessage.title.isNullOrBlank() && summaryMessage.title.isNullOrBlank() &&
-                childMessage.isGroup == false && summaryMessage.isGroup == false &&
-                child.actions.any { it in summary.actions } && !sameConversation(childMessage, summaryMessage)
-            ) {
-                BridgeState.countRefusedDmSummary(NotificationFilter.conversationIdShape(summaryMessage.conversationId),
-                    NotificationFilter.conversationIdShape(childMessage.conversationId))
+            val message = if (first != null && first.message == second?.message) "same" else "different"
+            BridgeState.countRefusedSharing("${label(holder)} with ${label(other)}; IDs $ids; $message message")
+        }
+        sources.forEach { (otherKey, other) ->
+            if (otherKey != key) {
+                record(source, other)
+                record(other, source)
             }
         }
     }
@@ -197,17 +237,17 @@ class SlackListenerService : NotificationListenerService() {
             val source = describeSource(parsed)
             sources[sbn.key] = source
             rememberMessage(groupMessage(source, parsed), sbn.key)
-            recordWithoutForwarding(sbn, parsed)
+            recordWithoutForwarding(sbn, parsed, source)
         }
     }
 
-    private fun recordWithoutForwarding(sbn: StatusBarNotification, parsed: ParsedNotification) {
+    private fun recordWithoutForwarding(sbn: StatusBarNotification, parsed: ParsedNotification, source: Source) {
         val capability = CapabilityCheck.evaluate(parsed.facts, BridgeState.sourcePackages)
         val action = (capability as? Capability.Eligible)?.let { parsed.actionIntents[it.actionIndex] }
         if (capability !is Capability.Rejected) {
             BridgeState.registry.recordBaseline(sbn.key, parsed.fingerprint, action, parsed.actionIntents.filterNotNull())
         } else {
-            refreshBindings(BridgeState.registry.recordOther(sbn.key, parsed.actionIntents.filterNotNull()))
+            refreshBindings(BridgeState.registry.recordOther(sbn.key, source.actions, mayShareWith(source)))
         }
     }
 
@@ -234,7 +274,7 @@ class SlackListenerService : NotificationListenerService() {
         val structureChanged = previousSource != null && (previousSource.group != source.group ||
             previousSource.summary != source.summary || previousSource.messaging != source.messaging)
         val sameNewestMessage = sameNewestIncoming(previousSource, source)
-        recordRefusedDmSummaries(sbn.key, source)
+        recordRefusedSharing(sbn.key, source)
         val message = groupMessage(source, parsed)
         val previousKey = message?.let { seenMessages[it] }?.takeIf { it != sbn.key }
         val replacesKey = if (source.summary || source.group == null) null else sources.entries.firstOrNull { (key, summary) ->
@@ -272,12 +312,12 @@ class SlackListenerService : NotificationListenerService() {
             // the switch on or reaching the car neither replays old messages nor hides a
             // shared action.
             recordRouteFields(parsed, CapabilityCheck.evaluate(parsed.facts, BridgeState.sourcePackages))
-            recordWithoutForwarding(sbn, parsed)
+            recordWithoutForwarding(sbn, parsed, source)
             rememberMessage(message, sbn.key)
             return
         }
         if (decision.row == FilterRow.ALREADY_FORWARDED) {
-            refreshBindings(BridgeState.registry.recordOther(sbn.key, source.actions))
+            refreshBindings(BridgeState.registry.recordOther(sbn.key, source.actions, mayShareWith(source)))
             BridgeState.registry.recordBaseline(sbn.key, parsed.fingerprint, null, source.actions)
             return
         }
@@ -300,7 +340,7 @@ class SlackListenerService : NotificationListenerService() {
                     BridgeState.updateHealth.recordAttempt(this, posted = false)
                 }
                 refreshBindings(BridgeState.registry.recordOther(sbn.key, parsed.actionIntents.filterNotNull(),
-                    sameMessageKeys(sbn.key, source)))
+                    mayShareWith(source)))
             }
             // Route order: Slack's original action, then the Slack API, then read-only.
             is Capability.ReadOnly -> {
@@ -361,7 +401,7 @@ class SlackListenerService : NotificationListenerService() {
         when (val result = BridgeState.registry.observe(sbn.key, parsed.fingerprint, action, capability?.resultKey, newestFromSelf,
             parsed.actionIntents.filterNotNull(), apiLookupPending = readOnly != null && allowApiLookup,
             replacesKey = replacesKey, forceGeneration = structureChanged, sameNewestMessage = sameNewestMessage,
-            sameMessage = sameMessageKeys(sbn.key, source))) {
+            mayShare = mayShareWith(source))) {
             is Observation.Publish -> {
                 refreshBindings(result.replyDisabled)
                 val sharedAction = action != null && !result.binding.canReply
@@ -391,7 +431,7 @@ class SlackListenerService : NotificationListenerService() {
                     if (!source.summary && source.group != null) {
                         sources.filter { (key, other) -> key != replacesKey && other.summary && coversSummary(source, other) }
                             .forEach { (key, other) ->
-                                refreshBindings(BridgeState.registry.recordOther(key, other.actions, sameMessageKeys(key, other)))
+                                refreshBindings(BridgeState.registry.recordOther(key, other.actions, mayShareWith(other)))
                             }
                     }
                 }

@@ -4,6 +4,20 @@ Changes that testers would notice, newest first. Each release on GitHub also lis
 
 ## Unreleased
 
+- A reply in a direct message stays on when a second message arrives before
+  Slack updates its summary. The summary then still shows the earlier message.
+  If both have the same Reply action, Flack took that for two conversations and
+  turned the reply off. Two notifications in one direct message may now share
+  Slack's Reply action. Both need the same conversation, sender and workspace
+  IDs, and neither may have a thread marker. Any other sharing still turns the reply off (#73, #95).
+- The car no longer reads old lines again after it disconnects and reconnects,
+  or after Slack removes a notification and posts the conversation again. Flack
+  keeps the time of the newest message the car was given, without its text
+  (#95).
+- The test report shows what shared a refused reply action: a message, a thread
+  message or a summary, with the kind of conversation ID on each and whether
+  the IDs and messages match. No IDs or text are shown (#73, #95).
+- Synthetic tests cover these changes. They still need a phone and car test.
 - For a thread message in a direct message, Flack now chooses Slack's
   Reply in thread action. Slack marks a thread message with a thread
   timestamp, but Flack looked for the key name with a capital S, as in
