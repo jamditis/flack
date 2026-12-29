@@ -5,7 +5,6 @@ import android.content.Context
 import androidx.core.content.edit
 import tech.amditis.flack.core.ApiReadOnlyReason
 import tech.amditis.flack.core.ConsumeRejection
-import tech.amditis.flack.core.ConversationIdShape
 import tech.amditis.flack.core.DEFAULT_MAX_BINDINGS
 import tech.amditis.flack.core.Message
 import tech.amditis.flack.core.RejectReason
@@ -70,6 +69,7 @@ object BridgeState {
     // Per Slack key: each message given to the car and the car entry that first showed it.
     // Slack keeps earlier lines in its notification; a new car entry must not read them again (#95).
     // Memory only; cleared with the source, on withdrawal and when the listener disconnects.
+    // The listener keeps the newest time read, so a cleared record does not bring old lines back.
     private val shownInCar = LinkedHashMap<String, LinkedHashMap<Message, Int>>()
     // Slack keys whose record was cleared, so the report can tell a cleared record from a new key.
     private val clearedShown = LinkedHashSet<String>()
@@ -78,8 +78,8 @@ object BridgeState {
 
     private val rejections = EnumMap<RejectReason, Int>(RejectReason::class.java)
     private val readOnlyReasons = EnumMap<RejectReason, Int>(RejectReason::class.java)
-    // Shape pairs only (at most 25): what a refused titleless DM summary match carried (#95).
-    private val refusedDmSummaries = java.util.TreeMap<String, Int>()
+    // Fixed words and ID shapes only (at most 25 lines): what shared a refused reply action (#95).
+    private val refusedSharing = java.util.TreeMap<String, Int>()
     private val replyRules = EnumMap<ReplyRule, Int>(ReplyRule::class.java)
     private val replyRejections = EnumMap<ConsumeRejection, Int>(ConsumeRejection::class.java)
     private val apiReadOnlyReasons = EnumMap<ApiReadOnlyReason, Int>(ApiReadOnlyReason::class.java)
@@ -296,9 +296,8 @@ object BridgeState {
     @Synchronized fun countForwarded() { forwarded++ }
     @Synchronized fun countAmbiguous() { ambiguous++ }
 
-    @Synchronized fun countRefusedDmSummary(summary: ConversationIdShape, child: ConversationIdShape) {
-        val shapes = "summary=${summary.name}; child=${child.name}"
-        refusedDmSummaries[shapes] = (refusedDmSummaries[shapes] ?: 0) + 1
+    @Synchronized fun countRefusedSharing(shape: String) {
+        if (shape in refusedSharing || refusedSharing.size < 25) refusedSharing[shape] = (refusedSharing[shape] ?: 0) + 1
     }
     @Synchronized fun countAcknowledged() { acknowledged++ }
     @Synchronized fun recordHandoff(status: HandoffStatus, slackCode: String? = null) {
@@ -318,10 +317,10 @@ object BridgeState {
             appendLine("Slack notifications read-only (reply not offered):")
             readOnlyReasons.forEach { (reason, count) -> appendLine("  ${reason.name}: $count") }
         }
-        if (refusedDmSummaries.isNotEmpty()) {
+        if (refusedSharing.isNotEmpty()) {
             appendLine()
-            appendLine("DM summaries sharing a reply action without the same DM ID, by conversation ID shape:")
-            refusedDmSummaries.forEach { (shapes, count) -> appendLine("  $shapes: $count") }
+            appendLine("Reply actions refused because another notification has the same one, by conversation ID shape:")
+            refusedSharing.forEach { (shapes, count) -> appendLine("  $shapes: $count") }
         }
         if (replyRules.isNotEmpty()) {
             appendLine()
